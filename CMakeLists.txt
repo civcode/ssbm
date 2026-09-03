@@ -24,7 +24,7 @@ if(USE_TBB AND NOT TBB_FOUND)
 endif()
 
 # --- library ------------------------------------------------------------------
-add_library(ssbm STATIC src/SparseStereoBM.cpp)
+add_library(ssbm STATIC src/SparseStereoBM.cpp src/SparseStereoBM_AVX2.cpp)
 target_include_directories(ssbm PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${OpenCV_INCLUDE_DIRS})
@@ -40,6 +40,17 @@ if(MSVC)
     target_compile_options(ssbm PRIVATE /W4)
 else()
     target_compile_options(ssbm PRIVATE -Wall -Wextra)
+endif()
+
+# The AVX2 translation unit is compiled with AVX2 enabled; at runtime the
+# kernels are selected via a CPUID check (cpuHasAVX2) and fall back to the
+# SSE implementations on CPUs without AVX2.
+if(MSVC)
+    set_source_files_properties(src/SparseStereoBM_AVX2.cpp
+        PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+else()
+    set_source_files_properties(src/SparseStereoBM_AVX2.cpp
+        PROPERTIES COMPILE_OPTIONS "-mavx2")
 endif()
 
 # --- tests ---------------------------------------------------------------------

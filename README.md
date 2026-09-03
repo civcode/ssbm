@@ -11,6 +11,12 @@ and 3D reprojection. This is the memory-improved version of the algorithm:
   `malloc(negative)` → segfault; they now get `FLT_MAX` (invalid) disparity
 - OpenCV 4 compat (`CV_CAST_8U` redefined) and TBB ≥ 2020 compat
   (`tbb::task_scheduler_init` removed)
+- AVX2 variants of the three SIMD kernels (`computeSADvector`,
+  `computeSubpixelDisparity`, `prefilterXSobel`) in
+  `src/SparseStereoBM_AVX2.cpp`, selected at runtime via a CPUID check
+  (`mycv::cpuHasAVX2()`). The AVX2 kernels are bit-exact with the SSE
+  versions, and the SSE path is used on CPUs without AVX2 (and when the
+  library is built without `-mavx2`), so outputs never change.
 
 ## Layout
 
@@ -22,7 +28,8 @@ ssbm-final/
 ├── include/
 │   └── SparseStereoBM.h      # public header (namespace mycv)
 ├── src/
-│   └── SparseStereoBM.cpp
+│   ├── SparseStereoBM.cpp        # SSE kernels + matching logic
+│   └── SparseStereoBM_AVX2.cpp   # AVX2 kernels (compiled with -mavx2)
 └── tests/
     ├── test.cpp              # deterministic synthetic stereo pair, 271 keypoints
     ├── edge.cpp              # negative-drange edge case
@@ -38,6 +45,10 @@ ssbm-final/
 - OpenCV 3 or 4 (dev packages)
 - TBB (libtbb-dev) — required for `USE_TBB=ON`; also linked in the sequential
   build because the header includes TBB headers unconditionally
+
+The AVX2 translation unit is compiled with `-mavx2` (MSVC: `/arch:AVX2`);
+no other part of the build requires the AVX2 target, so the library works on
+non-AVX2 CPUs — the runtime CPUID check simply selects the SSE kernels there.
 
 ## Build
 

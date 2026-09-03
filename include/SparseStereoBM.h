@@ -94,6 +94,13 @@ namespace mycv
 
 		static void prefilterXSobel(const cv::Mat& src, cv::Mat& dst, int ftzero);
 
+		// AVX2 variants of the SIMD kernels above, bit-exact with the SSE
+		// versions. Selected at runtime via cpuHasAVX2(); see
+		// src/SparseStereoBM_AVX2.cpp.
+		static void computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16);
+		static void computeSubpixelDisparity_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16);
+		static void prefilterXSobel_AVX2(const cv::Mat& src, cv::Mat& dst, int ftzero);
+
 	public:
 		SparseStereoBM(int SADWindowSize, int nDisparities, bool subPixelDisparity = true)
 		{
@@ -109,6 +116,13 @@ namespace mycv
 		void reprojectPointsTo3d( const std::vector<cv::KeyPoint>& kpts, const std::vector<float>& disparity, const cv::Mat& Q, std::vector<cv::Point3f>& points_3d); 
 
 	};
+
+	//
+	// Returns true if the current CPU supports AVX2 (and the library was
+	// built with the AVX2 kernels enabled). Used for runtime kernel
+	// dispatch.
+	//
+	bool cpuHasAVX2();
 }
 
 #endif // SPARSE_STEREO_BM_H

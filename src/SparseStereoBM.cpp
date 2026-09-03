@@ -95,7 +95,10 @@ namespace mycv
 			if(drange>0)
 			{ /* start forward path of stereo matching */
 						
-				SparseStereoBM::computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data()); 
+				if (cpuHasAVX2())
+					SparseStereoBM::computeSADvector_AVX2(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
+				else
+					SparseStereoBM::computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
 				/* find local minima */
 				int sad_min0, sad_min1, idx0, idx1;
 
@@ -120,7 +123,10 @@ namespace mycv
 					int sad_min0_rev;
 					
 					memset(sad32.data(), 0, drange*sizeof(unsigned int));
-					SparseStereoBM::computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data()); 
+					if (cpuHasAVX2())
+						SparseStereoBM::computeSADvector_AVX2(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
+					else
+						SparseStereoBM::computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
 
 					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
 
@@ -142,7 +148,10 @@ namespace mycv
 					
 					/* Subpixel precision by interpolation */
 					if(subpixel_resolution)
-						SparseStereoBM::computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data()); 
+						if (cpuHasAVX2())
+							SparseStereoBM::computeSubpixelDisparity_AVX2(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
+						else
+							SparseStereoBM::computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
 
 					/* disparity was pre-sized before the parallel_for and each range
 					 * covers a disjoint set of indices, so a single-element write
@@ -352,7 +361,10 @@ namespace mycv
 			if(drange>0)
 			{ /* start forward path of stereo matching */
 						
-				computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data()); 
+				if (cpuHasAVX2())
+					computeSADvector_AVX2(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
+				else
+					computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
 				/* find local minima */
 				int sad_min0, sad_min1, idx0, idx1;
 
@@ -377,7 +389,10 @@ namespace mycv
 					int sad_min0_rev;
 					
 					memset(sad32.data(), 0, drange*sizeof(unsigned int));
-					computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data()); 
+					if (cpuHasAVX2())
+						computeSADvector_AVX2(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
+					else
+						computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
 
 					findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
 
@@ -399,7 +414,10 @@ namespace mycv
 					
 					/* Subpixel precision by interpolation */
 					if(subpixel_resolution)
-						computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data()); 
+						if (cpuHasAVX2())
+							computeSubpixelDisparity_AVX2(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
+						else
+							computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
 
 					disparity[idx] = static_cast<float>(-dispval);
 					//matches.push_back(cv::Point(i_feat-dispval,mrow));
@@ -735,8 +753,16 @@ namespace mycv
 			cv::Mat srcRight;// = right;
 			if(prefilter)
 			{
-				prefilterXSobel(left,  srcLeft, 31);
-				prefilterXSobel(right, srcRight, 31);
+				if (cpuHasAVX2())
+				{
+					prefilterXSobel_AVX2(left,  srcLeft, 31);
+					prefilterXSobel_AVX2(right, srcRight, 31);
+				}
+				else
+				{
+					prefilterXSobel(left,  srcLeft, 31);
+					prefilterXSobel(right, srcRight, 31);
+				}
 			
 			}else			
 			{
