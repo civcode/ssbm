@@ -1,0 +1,7 @@
+build/
+build_*/
+cmake_build/
+*.o
+*.a
+*.so
+out.txt
