@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Build the TBB parallel path (defines HAVE_TBB). Without it, the sequential
 # path in SparseStereoBM.cpp is used.
 option(USE_TBB "Use the TBB parallel path (defines HAVE_TBB)" OFF)
+option(USE_AVX2 "Compile the AVX2 kernels (runtime dispatch selects them on AVX2 CPUs)" ON)
 option(BUILD_TESTING "Build the test executables" ON)
 
 # --- dependencies ------------------------------------------------------------
@@ -44,13 +45,19 @@ endif()
 
 # The AVX2 translation unit is compiled with AVX2 enabled; at runtime the
 # kernels are selected via a CPUID check (cpuHasAVX2) and fall back to the
-# SSE implementations on CPUs without AVX2.
+# SSE implementations on CPUs without AVX2. With USE_AVX2=OFF the AVX2
+# translation unit is compiled without AVX2 and its #else fallback forwards
+# everything to the SSE implementations (all-SSE build).
 if(MSVC)
-    set_source_files_properties(src/SparseStereoBM_AVX2.cpp
-        PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    if(USE_AVX2)
+        set_source_files_properties(src/SparseStereoBM_AVX2.cpp
+            PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    endif()
 else()
-    set_source_files_properties(src/SparseStereoBM_AVX2.cpp
-        PROPERTIES COMPILE_OPTIONS "-mavx2")
+    if(USE_AVX2)
+        set_source_files_properties(src/SparseStereoBM_AVX2.cpp
+            PROPERTIES COMPILE_OPTIONS "-mavx2")
+    endif()
 endif()
 
 # --- tests ---------------------------------------------------------------------
@@ -70,6 +77,15 @@ if(BUILD_TESTING)
 
     add_executable(test_edge tests/edge.cpp)
     target_link_libraries(test_edge PRIVATE ssbm)
+
+    # Benchmarks (not part of ctest): bench_kernels A/Bs the SSE and AVX2
+    # kernels inside one binary; bench_pipeline measures the full operator()
+    # and is meant to be compared across USE_AVX2=ON / USE_AVX2=OFF builds.
+    add_executable(bench_kernels tests/bench_kernels.cpp)
+    target_link_libraries(bench_kernels PRIVATE ssbm)
+
+    add_executable(bench_pipeline tests/bench_pipeline.cpp)
+    target_link_libraries(bench_pipeline PRIVATE ssbm)
 
     if(USE_TBB)
         set(SSBM_VARIANT tbb)
