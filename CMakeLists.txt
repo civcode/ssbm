@@ -24,7 +24,7 @@ if(USE_TBB AND NOT TBB_FOUND)
 endif()
 
 # --- library ------------------------------------------------------------------
-add_library(ssbm STATIC src/SparseStereoBM.cpp)
+add_library(ssbm STATIC src/SparseStereoBM.cpp src/simd_avx2.cpp)
 target_include_directories(ssbm PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${OpenCV_INCLUDE_DIRS})
@@ -34,6 +34,12 @@ if(TBB_FOUND)
 endif()
 if(USE_TBB)
     target_compile_definitions(ssbm PUBLIC HAVE_TBB)
+endif()
+
+if(NOT MSVC)
+    set_source_files_properties(src/simd_avx2.cpp PROPERTIES COMPILE_FLAGS "-mavx2")
+else()
+    set_source_files_properties(src/simd_avx2.cpp PROPERTIES COMPILE_FLAGS "/arch:AVX2")
 endif()
 
 if(MSVC)
