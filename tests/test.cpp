@@ -3,6 +3,8 @@
 // matches and 3D reprojection so original vs modified builds can be diffed.
 #include "SparseStereoBM.h"
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <vector>
 
 int main(int argc, char** argv)
@@ -10,8 +12,19 @@ int main(int argc, char** argv)
 	const int W = 320, H = 240;
 	const int SADWS = 15;      // odd, as required
 	const int NDISP = 120;     // %8==0; dmax rounds to 112 (exercises (>>4)<<4)
-	const bool subpixel = (argc > 1 && std::string(argv[1]) == "sub");
-	const int prefilter = (argc > 2 && std::string(argv[2]) == "pre") ? 1 : 0;
+
+	// args: any of "sub" "pre" (x is a positional no-op), and
+	// "--backend sse2|avx2|avx512" to force the SIMD backend (sets SSBM_SIMD
+	// before the library selects its backend).
+	bool subpixel = false;
+	int prefilter = 0;
+	for (int i = 1; i < argc; i++)
+	{
+		std::string a = argv[i];
+		if (a == "sub") subpixel = true;
+		else if (a == "pre") prefilter = 1;
+		else if (a == "--backend" && i + 1 < argc) setenv("SSBM_SIMD", argv[++i], 1);
+	}
 
 	cv::Mat left(H, W, CV_8UC1), right(H, W, CV_8UC1);
 

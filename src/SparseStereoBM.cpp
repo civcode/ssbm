@@ -1,4 +1,6 @@
 #include "SparseStereoBM.h"
+#include "sparse_sbm/simd_dispatch.h"
+#include "sparse_sbm/aligned_buffer.h"
 #include <opencv2/opencv.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -14,12 +16,6 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
-
-/* OpenCV 4 compatibility: CV_CAST_8U was removed in OpenCV 4.
- * Restore its OpenCV 3 semantics for the SSE prefilter below. */
-#ifndef CV_CAST_8U
-#define CV_CAST_8U(x) ((uchar)(x))
-#endif
 
 namespace mycv
 {	
@@ -53,13 +49,15 @@ namespace mycv
 
 		/* Reusable scratch buffers for this range.
 		 * Allocated once per parallel body (instead of once per keypoint) and sized to the
-		 * largest possible disparity range (dmax). This removes the per-keypoint
-		 * malloc/free (and the fastMalloc/fastFree inside computeSADvector) from the
-		 * hot loop. */
+		 * largest possible disparity range (dmax). 64-byte aligned (the SIMD kernels
+		 * use 256/512-bit aligned loads/stores on them). */
 		const int buf_size = (dmax > 0) ? dmax : 1;
-		std::vector<unsigned int>  sad32(buf_size);
-		std::vector<unsigned short> sad16_scratch(buf_size);
-		std::vector<unsigned short> subpixel_scratch(7*8);
+		AlignedBuffer<unsigned int>  sad32(buf_size);
+		AlignedBuffer<unsigned short> sad16_scratch(buf_size);
+		AlignedBuffer<unsigned short> subpixel_scratch(7*8);
+
+		/* SIMD kernels selected once per process (SSE2/AVX2/AVX-512) */
+		const ssbm_simd::Ops& ops = ssbm_simd::ops();
 
 			
 		//for (int idx=0; idx<kpts.size(); idx++)
@@ -94,8 +92,8 @@ namespace mycv
 
 			if(drange>0)
 			{ /* start forward path of stereo matching */
-						
-				SparseStereoBM::computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data()); 
+				
+				ops.computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data()); 
 				/* find local minima */
 				int sad_min0, sad_min1, idx0, idx1;
 
@@ -120,7 +118,7 @@ namespace mycv
 					int sad_min0_rev;
 					
 					memset(sad32.data(), 0, drange*sizeof(unsigned int));
-					SparseStereoBM::computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data()); 
+					ops.computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data()); 
 
 					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
 
@@ -135,14 +133,14 @@ namespace mycv
 					}
 
 					//cons_check_passed = (abs(idx0-drange+1)<=CONSISTENCY_CHECK_TOLERANCE_PIXELS)?true:false;
-	
+		
 				}
 				if(cons_check_passed)
 				{/* left-right consistency check passed - subpixel precision could go here */
 					
 					/* Subpixel precision by interpolation */
 					if(subpixel_resolution)
-						SparseStereoBM::computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data()); 
+						ops.computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data()); 
 
 					/* disparity was pre-sized before the parallel_for and each range
 					 * covers a disjoint set of indices, so a single-element write
@@ -213,78 +211,6 @@ namespace mycv
 	}
 #endif
 
-	void SparseStereoBM::computeSADvector(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
-	{
-		/* start forward path of stereo matching */
-		int wsh = sad_ws/2;
-		int nloops;
-		int drange = abs(i_end-i_start)+1;
-		int h_shift = abs(i_feat-i_start); 
-	
-		int max_sad = sad_ws*sad_ws*255; 
-		/*large sad window size  can cause overflow in sad[ushort]*/
-		bool overflow_possible = false;
-		if(max_sad>USHRT_MAX) overflow_possible = true;
-
-		bool coppied_sad16 = false;
-		
-		/* sad16 is a caller-provided scratch buffer (>= drange elements), so no
-		 * allocation is needed here anymore; it is zeroed before use */
-		memset(sad16, 0, drange*sizeof(ushort));
-
-		nloops=0;
-		for(int m=mrow-wsh; m<=mrow+wsh; m++)	//rows
-		{
-			const uchar* ptr_ref = img_ref.ptr<uchar>(m); //points to start of current img row
-			const uchar* ptr_feat = img_feat.ptr<uchar>(m);
-			
-			for(int n=i_start-wsh; n<=i_start+wsh; n++)	//cols
-			{
-				__m128i v_feat = _mm_set1_epi8((char)(*(ptr_feat+n+h_shift)));
-				__m128i z = _mm_setzero_si128();
-
-				for(int d=0; d<drange; d+=16)
-				{
-					__m128i v_ref = _mm_loadu_si128((__m128i*)(ptr_ref+n+d));		
-					__m128i diff = _mm_adds_epu8(_mm_subs_epu8(v_ref,v_feat),_mm_subs_epu8(v_feat,v_ref));
-					
-					__m128i sad_l = _mm_load_si128((__m128i*)(sad16 + d));
-					__m128i sad_h = _mm_load_si128((__m128i*)(sad16 + d + 8));
-
-					sad_l = _mm_add_epi16(sad_l, _mm_unpacklo_epi8(diff,z));
-					sad_h = _mm_add_epi16(sad_h, _mm_unpackhi_epi8(diff,z));
-
-					_mm_store_si128((__m128i*)(sad16 + d), sad_l);
-					_mm_store_si128((__m128i*)(sad16 + d + 8), sad_h);
-				}
-				nloops++;
-			}
-			if(overflow_possible && ((nloops+sad_ws)*255>USHRT_MAX)) 
-			{/*at this point overflow could occur 
-			(nloops) values have been added to sad[i]
-			(nloops+sad_ws) values would have been added after the next loop over cols
-			therefore an overflow could occur during the next loop
-			sad has to be copied to larger type (ushort -> uint) */
-				for(int i=0; i<drange; i++)
-					sad32[i] += (unsigned int)sad16[i];
-				memset(sad16, 0, drange*sizeof(ushort));
-				nloops = 0;
-				coppied_sad16 = true;
-			}
-		}
-		/* end forward path of stereo matching */
-
-		if(!overflow_possible || (overflow_possible && !coppied_sad16)) 
-		{//all data is in sad16 -> copy to sad32
-			for(int i=0; i<drange; i++)
-			{
-				sad32[i] = static_cast<unsigned int>(sad16[i]);
-			}
-		}
-		/* clean up: nothing to free, sad16 is owned by the caller */
-
-	}
-
 	void SparseStereoBM::sampleCorrelationSAD_SSE(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
 	{
 		int ndisp;
@@ -310,13 +236,15 @@ namespace mycv
 		int dmax = (_nDisparities>>4)<<4;
 
 		/* Reusable scratch buffers, allocated once for the whole run and sized to the
-		 * largest possible disparity range (dmax). This replaces the per-keypoint
-		 * malloc/free (and the fastMalloc/fastFree inside computeSADvector) with a
-		 * single allocation. */
+		 * largest possible disparity range (dmax). 64-byte aligned (the SIMD
+		 * kernels use 256/512-bit aligned loads/stores on them). */
 		const int buf_size = (dmax > 0) ? dmax : 1;
-		std::vector<unsigned int>  sad32(buf_size);
-		std::vector<unsigned short> sad16_scratch(buf_size);
-		std::vector<unsigned short> subpixel_scratch(7*8);
+		AlignedBuffer<unsigned int>  sad32(buf_size);
+		AlignedBuffer<unsigned short> sad16_scratch(buf_size);
+		AlignedBuffer<unsigned short> subpixel_scratch(7*8);
+
+		/* SIMD kernels selected once per process (SSE2/AVX2/AVX-512) */
+		const ssbm_simd::Ops& ops = ssbm_simd::ops();
 
 		/* Create three-channel float array to store the feature coordinates and disparity */
 		//feat_xyd.create(kpts.size(),1,CV_32FC3);
@@ -352,7 +280,7 @@ namespace mycv
 			if(drange>0)
 			{ /* start forward path of stereo matching */
 						
-				computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data()); 
+				ops.computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data()); 
 				/* find local minima */
 				int sad_min0, sad_min1, idx0, idx1;
 
@@ -377,7 +305,7 @@ namespace mycv
 					int sad_min0_rev;
 					
 					memset(sad32.data(), 0, drange*sizeof(unsigned int));
-					computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data()); 
+					ops.computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data()); 
 
 					findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
 
@@ -399,7 +327,7 @@ namespace mycv
 					
 					/* Subpixel precision by interpolation */
 					if(subpixel_resolution)
-						computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data()); 
+						ops.computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data()); 
 
 					disparity[idx] = static_cast<float>(-dispval);
 					//matches.push_back(cv::Point(i_feat-dispval,mrow));
@@ -509,214 +437,6 @@ namespace mycv
 	}
 
 		
-	void SparseStereoBM::computeSubpixelDisparity(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
-	{
-		int max_ipl_ws; 
-		
-		/* find max interpolation window size */
-		int ipl_ws_vec[4] = {i_feat>>3,mrow>>3,(img_l.cols-i_feat-1)>>3,(img_l.rows-mrow-1)>>3};
-		max_ipl_ws = std::min(ipl_ws_vec[0],ipl_ws_vec[1]);
-		max_ipl_ws = std::min(max_ipl_ws,ipl_ws_vec[2]);
-		max_ipl_ws = std::min(max_ipl_ws,ipl_ws_vec[3]);
-		max_ipl_ws = max_ipl_ws<<3;
-
-		ipl_ws = std::min(ipl_ws,max_ipl_ws);
-		int wsh = ipl_ws/2;
-		int i_start = i_feat-wsh+1;
-
-		if(ipl_ws>0)
-		{
-			/* sad16 is a caller-provided scratch buffer (7*8 ushorts), so no
-			 * allocation is needed here anymore; it is zeroed before use */
-			memset(sad16, 0, 7*8*sizeof(ushort));
-			
-			for(int m=mrow-wsh+1; m<=mrow+wsh; m++)		//rows
-			{
-				const uchar* ptr_l = img_l.ptr<uchar>(m);	//points to start of current img row
-				const uchar* ptr_r = img_r.ptr<uchar>(m); 
-
-				__m128i z = _mm_setzero_si128();
-				
-				for(int d=0; d<ipl_ws; d+=16)	//cols
-				{
-					__m128i v_l = _mm_loadu_si128((__m128i*)(ptr_l+i_start+d));	//load feature data
-
-					for(int n=-1; n<2; n++)	//left-right-middle
-					{
-						__m128i ipl_v, ipl_vl, ipl_vr;
-						__m128i sad_epu8, sad_epu8l, sad_epu8r, sad_epu16, sad_epu16l, sad_epu16r;
-						if(n==1)
-						{/* no interpolation; take right image values directly */
-							ipl_v = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d));
-							
-							sad_epu8   = _mm_sad_epu8(v_l,ipl_v);
-							sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
-							
-							sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpacklo_epi64(sad_epu8,z));
-							sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpackhi_epi64(sad_epu8,z));
-
-							_mm_store_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16);
-
-							
-						}else 
-						{/* interpolate values */
-							__m128i v1_r = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d));	
-							__m128i v2_r = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1));
-
-							/* compute interpolated values; i.e. average */
-							ipl_v  = _mm_avg_epu8(v1_r,v2_r);
-							ipl_vl = _mm_avg_epu8(v1_r,ipl_v);
-							ipl_vr = _mm_avg_epu8(v2_r,ipl_v);
-
-							/* compute sad with interpolated values */
-							sad_epu8  = _mm_sad_epu8(v_l,ipl_v);
-							sad_epu8l = _mm_sad_epu8(v_l,ipl_vl);
-							sad_epu8r = _mm_sad_epu8(v_l,ipl_vr);
-
-							sad_epu16l = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
-							sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+4)));
-							sad_epu16r = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+5)));
-
-									
-							sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpacklo_epi64(sad_epu8,z));
-							sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpackhi_epi64(sad_epu8,z));
-
-							sad_epu16l = _mm_add_epi16(sad_epu16l, _mm_unpacklo_epi64(sad_epu8l,z));
-							sad_epu16l = _mm_add_epi16(sad_epu16l, _mm_unpackhi_epi64(sad_epu8l,z));
-
-							sad_epu16r = _mm_add_epi16(sad_epu16r, _mm_unpacklo_epi64(sad_epu8r,z));
-							sad_epu16r = _mm_add_epi16(sad_epu16r, _mm_unpackhi_epi64(sad_epu8r,z));
-
-							_mm_store_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16l);
-							_mm_store_si128((__m128i*)(sad16 + 8*(3*n+4)), sad_epu16);
-							_mm_store_si128((__m128i*)(sad16 + 8*(3*n+5)), sad_epu16r);
-
-						}
-					}
-
-				}
-			}
-			/* sad16 holds the values of the sad with pixel-shift [-0.5|0.5|0]	*/
-			/* at indices (8*i), i.e. [0,8,16]	
-			
-			/* find min sad and adjust disparity value */
-			int min_sad = sad16[8*6];	// sad at original disparity value
-			int min_idx = 6;
-			for(int i=0; i<6; i++)
-			{
-				if(sad16[8*i]<min_sad)
-				{
-					min_sad = sad16[8*i];
-					min_idx = i;
-				}
-			}
-
-			//if(min_idx==0 || min_idx==5)
-			//	std::cout << "subpixel extreme " << min_idx << std::endl;
-
-			if(min_idx<3)
-			{//sad min lies left of i_feat
-				dispval += static_cast<float>(-(min_idx-3))/4;
-				//std::cout << "delta: " << static_cast<float>(min_idx-3)/4 << std::endl;
-			}else if(min_idx<6)
-			{//sad min lies right of i_feat
-				dispval -= static_cast<float>(min_idx-2)/4;
-				//std::cout << "delta: " << +0.5 << std::endl;
-			}else
-			{
-				//std::cout << "delta: " << 0.0 << std::endl;
-			}
-
-			/* clean up: nothing to free, sad16 is owned by the caller */
-		}
-	}
-
-
-
-	void SparseStereoBM::prefilterXSobel(const cv::Mat& src, cv::Mat& dst, int ftzero)
-	{
-		int x, y;
-		const int OFS = 256*4, TABSZ = OFS*2 + 256;
-		uchar tab[TABSZ];
-		cv::Size size = src.size();
-
-		/* initialize dst */
-		dst.create(src.size(), src.type());
-	    
-		for( x = 0; x < TABSZ; x++ )
-			tab[x] = (uchar)(x - OFS < -ftzero ? 0 : x - OFS > ftzero ? ftzero*2 : x - OFS + ftzero);
-		uchar val0 = tab[0 + OFS];
-	    
-	//#if CV_SSE2
-	//	volatile bool useSIMD = checkHardwareSupport(CV_CPU_SSE2);
-	//#endif
-		bool useSIMD = true;
-	    
-		for( y = 0; y < size.height-1; y += 2 )
-		{
-			const uchar* srow1 = src.ptr<uchar>(y);
-			const uchar* srow0 = y > 0 ? srow1 - src.step : size.height > 1 ? srow1 + src.step : srow1;
-			const uchar* srow2 = y < size.height-1 ? srow1 + src.step : size.height > 1 ? srow1 - src.step : srow1;
-			const uchar* srow3 = y < size.height-2 ? srow1 + src.step*2 : srow1;
-			uchar* dptr0 = dst.ptr<uchar>(y);
-			uchar* dptr1 = dptr0 + dst.step;
-	        
-			dptr0[0] = dptr0[size.width-1] = dptr1[0] = dptr1[size.width-1] = val0;
-			x = 1;
-	        
-		#if CV_SSE2
-			if( useSIMD )
-			{
-				__m128i z = _mm_setzero_si128(), ftz = _mm_set1_epi16((short)ftzero),
-					ftz2 = _mm_set1_epi8(CV_CAST_8U(ftzero*2));
-				for( ; x <= size.width-9; x += 8 )
-				{
-					__m128i c0 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow0 + x - 1)), z);
-					__m128i c1 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow1 + x - 1)), z);
-					__m128i d0 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow0 + x + 1)), z);
-					__m128i d1 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow1 + x + 1)), z);
-
-					d0 = _mm_sub_epi16(d0, c0);
-					d1 = _mm_sub_epi16(d1, c1);
-	                
-					__m128i c2 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x - 1)), z);
-					__m128i c3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x - 1)), z);
-					__m128i d2 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x + 1)), z);
-					__m128i d3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x + 1)), z);
-	                
-					d2 = _mm_sub_epi16(d2, c2);
-					d3 = _mm_sub_epi16(d3, c3);
-	                
-					__m128i v0 = _mm_add_epi16(d0, _mm_add_epi16(d2, _mm_add_epi16(d1, d1)));
-					__m128i v1 = _mm_add_epi16(d1, _mm_add_epi16(d3, _mm_add_epi16(d2, d2)));
-					v0 = _mm_packus_epi16(_mm_add_epi16(v0, ftz), _mm_add_epi16(v1, ftz));
-					v0 = _mm_min_epu8(v0, ftz2);
-	                
-					_mm_storel_epi64((__m128i*)(dptr0 + x), v0);
-					_mm_storel_epi64((__m128i*)(dptr1 + x), _mm_unpackhi_epi64(v0, v0));
-				}
-			}
-		#endif
-	        
-			for( ; x < size.width-1; x++ )
-			{
-				int d0 = srow0[x+1] - srow0[x-1], d1 = srow1[x+1] - srow1[x-1],
-					d2 = srow2[x+1] - srow2[x-1], d3 = srow3[x+1] - srow3[x-1];
-				int v0 = tab[d0 + d1*2 + d2 + OFS];
-				int v1 = tab[d1 + d2*2 + d3 + OFS];
-				dptr0[x] = (uchar)v0;
-				dptr1[x] = (uchar)v1;
-			}
-		}
-	    
-		for( ; y < size.height; y++ )
-		{
-			uchar* dptr = dst.ptr<uchar>(y);
-			for( x = 0; x < size.width; x++ )
-				dptr[x] = val0;
-		}
-	}
-
 
 	/* public functions */
 	void SparseStereoBM::init(int SADWindowSize, int nDisparities, bool subPixelDisparity)
@@ -735,8 +455,8 @@ namespace mycv
 			cv::Mat srcRight;// = right;
 			if(prefilter)
 			{
-				prefilterXSobel(left,  srcLeft, 31);
-				prefilterXSobel(right, srcRight, 31);
+				ssbm_simd::ops().prefilterXSobel(left,  srcLeft, 31);
+				ssbm_simd::ops().prefilterXSobel(right, srcRight, 31);
 			
 			}else			
 			{
@@ -799,4 +519,4 @@ namespace mycv
 		 
 	}
 		
-}
+}
