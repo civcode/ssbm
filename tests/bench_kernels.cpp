@@ -64,28 +64,31 @@ static void print_stats(const char* label, const Stats& a, const Stats& b)
 static void bench_sad(const cv::Mat& l, const cv::Mat& r)
 {
 	const int sad_ws = 15, mrow = 120, i_feat = 200;
-	const int dranges[] = { 32, 48, 80, 96, 112 };
+	const int dranges[] = { 32, 48, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240 };
 	printf("== computeSADvector (mrow=%d, i_feat=%d, sad_ws=%d) ==\n", mrow, i_feat, sad_ws);
 
 	for (size_t d = 0; d < sizeof(dranges) / sizeof(int); d++)
 	{
 		const int drange = dranges[d];
-		const int i_start = i_feat - drange + 1, i_end = i_feat;
+		int i_start = i_feat - drange + 1;
+		if (i_start < sad_ws / 2)
+			i_start = sad_ws / 2;	// keep the SAD window inside the image left edge
+		const int i_end = i_start + drange - 1;
 
 		std::vector<unsigned int>   s32a(drange), s32b(drange);
 		std::vector<unsigned short>  s16a(drange), s16b(drange);
 
 		// correctness first
-		SparseStereoBM::computeSADvector(l, r, mrow, i_start, i_end, i_feat, sad_ws, s32a.data(), s16a.data());
-		SparseStereoBM::computeSADvector_AVX2(l, r, mrow, i_start, i_end, i_feat, sad_ws, s32b.data(), s16b.data());
+		SparseStereoBM::computeSADvector(l, r, mrow, i_start, i_end, i_end, sad_ws, s32a.data(), s16a.data());
+		SparseStereoBM::computeSADvector_AVX2(l, r, mrow, i_start, i_end, i_end, sad_ws, s32b.data(), s16b.data());
 		const bool ok = std::memcmp(s32a.data(), s32b.data(), drange * sizeof(unsigned int)) == 0 &&
 			std::memcmp(s16a.data(), s16b.data(), drange * sizeof(unsigned short)) == 0;
 
 		Stats sa = time_fn(2000, [&] {
-			SparseStereoBM::computeSADvector(l, r, mrow, i_start, i_end, i_feat, sad_ws, s32a.data(), s16a.data());
+			SparseStereoBM::computeSADvector(l, r, mrow, i_start, i_end, i_end, sad_ws, s32a.data(), s16a.data());
 		});
 		Stats sb = time_fn(2000, [&] {
-			SparseStereoBM::computeSADvector_AVX2(l, r, mrow, i_start, i_end, i_feat, sad_ws, s32b.data(), s16b.data());
+			SparseStereoBM::computeSADvector_AVX2(l, r, mrow, i_start, i_end, i_end, sad_ws, s32b.data(), s16b.data());
 		});
 
 		char label[64];
@@ -142,7 +145,7 @@ static void bench_prefilter(const cv::Mat& src)
 	Stats sb = time_fn(300, [&] { SparseStereoBM::prefilterXSobel_AVX2(src, db, 31); });
 
 	char label[64];
-	snprintf(label, sizeof(label), "320x240 full image  match=%s", ok ? "yes" : "NO!");
+	snprintf(label, sizeof(label), "%dx%d full image  match=%s", src.cols, src.rows, ok ? "yes" : "NO!");
 	print_stats(label, sa, sb);
 	if (!ok)
 		printf("  *** MISMATCH ***\n");
@@ -150,7 +153,7 @@ static void bench_prefilter(const cv::Mat& src)
 
 int main()
 {
-	const int W = 320, H = 240;
+	const int W = 640, H = 480;
 	cv::Mat left(H, W, CV_8UC1), right(H, W, CV_8UC1);
 
 	// same deterministic synthetic pair as tests/test.cpp

@@ -84,6 +84,35 @@ diff out.txt tests/expected/seq_base.txt      # (pick the matching file)
 Note: the test binary takes `argv[1]` ("sub") and `argv[2]` ("pre") separately,
 so prefilter-only runs need a dummy first argument (`x pre`).
 
+## Benchmarks (SSE vs AVX2)
+
+```sh
+./tests/run_bench.sh     # builds all four configs, runs the full suite, re-runs ctest
+```
+
+It builds and compares four library configurations:
+
+| build | TBB | AVX2 |
+|---|---|---|
+| `build_seq` | no | yes (runtime dispatch) |
+| `build_seq_sse` | no | no (`-DUSE_AVX2=OFF`, SSE-only control) |
+| `build_tbb` | yes | yes |
+| `build_tbb_sse` | yes | no |
+
+Two bench executables (built into every config):
+
+- `bench_kernels` — A/Bs `computeSADvector`, `computeSubpixelDisparity` and
+  `prefilterXSobel` (SSE vs AVX2 variants, medians over 9 rounds x 2000 iters,
+  with a bit-exactness check). Only meaningful in the AVX2 builds.
+- `bench_pipeline [sub] [pre] [iters=100] [W=320 H=240]` — full
+  `operator()` on the scaled synthetic pair (271 points at 320x240, up to
+  ~4700 at 1280x960). Compare the same mode across the four builds.
+
+Typical results on a Ryzen 9950X (medians): subpixel kernel **~1.45x** at
+`ipl_ws=32`, SAD kernel ~1.0-1.1x (gains scale with disparity range),
+prefilter ~1.0x; end-to-end ~7-12% sequential and ~8-25% with TBB,
+largest for subpixel+prefilter at larger image sizes.
+
 ## Known pre-existing issues (behavior preserved on purpose)
 
 - **Prefilter ignored in the sequential build.** In `operator()`, the

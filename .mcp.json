@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "cpp-tools": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "-v",
+        "${PWD}:${PWD}:ro",
+        "-v",
+        "${PWD}:/workspace:ro",
+        "-w",
+        "${PWD}",
+        "mcp-cpp-server",
+        "--root",
+        "/workspace"
+      ]
+    }
+  }
+}
+
