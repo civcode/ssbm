@@ -65,17 +65,6 @@ namespace mycv
 	}
 
 	//
-	// 16 16-bit lanes: zero-extend lo8[0..7] into lanes 0..7 and
-	// hi8[0..7] into lanes 8..15.
-	//
-	static inline __m256i widen16(const __m128i lo8, const __m128i hi8)
-	{
-		const __m128i z = _mm_setzero_si128();
-		return _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_unpacklo_epi8(lo8, z)),
-			_mm_unpacklo_epi8(hi8, z), 1);
-	}
-
-	//
 	// The high 128 bits of a, as a 128-bit register:
 	// permute 64-bit chunks [2,3,0,0] and take the low half.
 	//
@@ -182,11 +171,20 @@ namespace mycv
 			}
 		}
 
-		if(!overflow_possible || (overflow_possible && !coppied_sad16))
+		if(!overflow_possible || !coppied_sad16)
 		{
 			for(int i=0; i<drange; i++)
 			{
 				sad32[i] = static_cast<unsigned int>(sad16[i]);
+			}
+		}
+		else
+		{/* the residual rows accumulated after the last flush are still in sad16;
+		 * they must be added to the flushed partial sums in sad32 (sad32 was
+		 * zeroed by the caller before the call) */
+			for(int i=0; i<drange; i++)
+			{
+				sad32[i] += static_cast<unsigned int>(sad16[i]);
 			}
 		}
 	}
@@ -409,20 +407,17 @@ namespace mycv
 				// As in the SSE kernel, the 4th-row term uses srow2 again.
 				for( ; x + 15 <= size.width-9; x += 16 )
 				{
-					// c holds srow*[x-1..x+14], d holds srow*[x+1..x+16]
-					// (16 zero-extended 16-bit lanes each)
-					__m256i c0 = widen16(_mm_loadu_si128((const __m128i*)(srow0 + x - 1)),
-						_mm_loadu_si128((const __m128i*)(srow0 + x + 7)));
-					__m256i c1 = widen16(_mm_loadu_si128((const __m128i*)(srow1 + x - 1)),
-						_mm_loadu_si128((const __m128i*)(srow1 + x + 7)));
-					__m256i c2 = widen16(_mm_loadu_si128((const __m128i*)(srow2 + x - 1)),
-						_mm_loadu_si128((const __m128i*)(srow2 + x + 7)));
-					__m256i d0 = widen16(_mm_loadu_si128((const __m128i*)(srow0 + x + 1)),
-						_mm_loadu_si128((const __m128i*)(srow0 + x + 9)));
-					__m256i d1 = widen16(_mm_loadu_si128((const __m128i*)(srow1 + x + 1)),
-						_mm_loadu_si128((const __m128i*)(srow1 + x + 9)));
-					__m256i d2 = widen16(_mm_loadu_si128((const __m128i*)(srow2 + x + 1)),
-						_mm_loadu_si128((const __m128i*)(srow2 + x + 9)));
+					// c holds srow*[x-1..x+14], d holds srow*[x+1..x+16] (16
+					// zero-extended 16-bit lanes each; the remaining 8 lanes are zero).
+					// Each 16-byte block is contiguous in memory, so one 128-bit load
+					// + one PUNPCKLVBW (_mm256_cvtepu8_epi16) yields the same register
+					// content as the former 2x PUNPCKLBW + INSERTQ widen16() dance.
+					__m256i c0 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow0 + x - 1)));
+					__m256i c1 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow1 + x - 1)));
+					__m256i c2 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow2 + x - 1)));
+					__m256i d0 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow0 + x + 1)));
+					__m256i d1 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow1 + x + 1)));
+					__m256i d2 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow2 + x + 1)));
 
 					// per-16-bit-lane differences
 					d0 = _mm256_sub_epi16(d0, c0);

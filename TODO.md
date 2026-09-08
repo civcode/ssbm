@@ -13,6 +13,15 @@ P2 = optional performance work, P3 = housekeeping.
 
 ## P0-1. Fix SAD flush/final-copy data-loss bug (SSE + AVX2)
 
+**Status: DONE.** Applied the exact `else { sad32[i] += sad16[i]; }` fix to the
+SSE kernel (`src/SparseStereoBM.cpp`) and the AVX2 kernel
+(`src/SparseStereoBM_AVX2.cpp`). (No AVX512 file remains — see P0-2b, Option A.)
+Verification: `test_sad31` (SADWS 31/17, base+subpixel, 271 keypoints) matches
+the independent scalar full-window oracle `tests/sad31_oracle.cpp` bit-for-bit;
+`test_flush_repro` (probe8/probe9 scenarios) returns the full-window argmin
+(disparity -20) in both scenarios; all 5 original SADWS=15 reference tests
+pass with unchanged expected outputs.
+
 **What:** when `overflow_possible && coppied_sad16`, the residual `sad16`
 (rows accumulated after the last flush) is silently dropped — the final `sad32[i]
 = sad16[i]` copy is skipped. With the default `SADWindowSize=31`, flushes happen
@@ -62,6 +71,20 @@ results will see corrected disparities. Document in README changelog.
 ---
 
 ## P0-2. Make the project build (CMake + AVX512 TU)
+
+**Status: DONE (Option A).** Dangling `benchmark.cpp` target removed (bench
+executables `bench_kernels`/`bench_pipeline` live in `tests/` and are built by
+CMake). `src/SparseStereoBM_AVX512.cpp` deleted (`git rm`), its three header
+declarations removed, no `-mavx512f` anywhere. `CMakeLists.txt` rewritten:
+`USE_TBB` (OFF default) / `USE_AVX2` (ON default) / `BUILD_TESTING` options,
+`HAVE_TBB` public definition, TBB linked when found (REQUIRED with
+`USE_TBB=ON`), `-mavx2` applied per-TU to the AVX2 file only (MSVC
+`/arch:AVX2`), 10 ctest entries via `tests/compare.sh`. Build succeeds;
+`nm -C` shows exactly one `cpuHasAVX2` definition, zero AVX512 symbols;
+`objdump` confirms the AVX2 kernels (incl. the P1-1 `VPMOVUSWB` prefilter)
+in the `.so`. All 10 tests pass in the `build_seq`, `build_tbb` and
+`USE_AVX2=OFF` (SSE-only) builds — the SSE-only build is bit-identical to the
+AVX2 dispatch on non-AVX2 hardware by construction (runtime CPUID).
 
 Working tree currently fails at CMake configure, then would fail to compile and
 link even after that.
@@ -128,6 +151,14 @@ must succeed and produce `libSparseStereoBM.so` with no duplicate symbols
 
 ## P1-1. Prefilter AVX2: replace `widen16` load dance (verified 0.89× → 1.29×)
 
+**Status: DONE.** All six `widen16(...)` calls in `prefilterXSobel_AVX2`
+replaced with single 128-bit load + `_mm256_cvtepu8_epi16`; `widen16` deleted
+(`hi128` kept — still used by the SAD flush). Verified: `stereo_pre` /
+`stereo_sub_pre` ctest entries pass against the unchanged reference outputs
+(bit-identical to the old AVX2 and to SSE); `bench_kernels` prefilter now
+~1.42× vs SSE (was 0.89×), 24 `VPMOVUSWB` instructions in the prefilter
+symbol. README benchmark section updated.
+
 **What:** `src/SparseStereoBM_AVX2.cpp:414–424` widens each 16-byte input with
 `widen16(lo, hi)` = 2×`PUNPCKLBW` + `INSERTQ` per register (12 registers per
 16-pixel block); `INSERTQ` costs extra µops/latency, making the "AVX2"
@@ -158,6 +189,17 @@ number after this fix.
 ---
 
 ## P1-2. Add regression coverage for the overflow/flush path
+
+**Status: DONE.** `tests/test_sad31.cpp` (SADWS 31/17, optional subpixel,
+same scene as `test.cpp`), `tests/sad31_oracle.cpp` (independent scalar
+full-window reference — 32-bit SAD accumulation, exact replicas of
+`findLocalMinima`, the LR check and the u16-wrapping subpixel slots;
+cross-validated bit-exact against the committed SADWS=15 references), and
+`tests/test_flush_repro.cpp` (probe8/probe9 ports with hard-coded expected
+disparity -20). All wired into CTest with the `compare.sh` +
+`tests/expected/<seq|tbb>_*.txt` convention (4 `sad*` entries + 1
+`flush_repro`); the oracle-generated expected files carry a header comment
+noting they derive from the scalar oracle, not the library.
 
 **Gap:** every test uses `SADWS=15` (no overflow path), which is exactly why the
 P0-1 bug shipped. `tests/test.cpp:8`, `tests/edge.cpp:7`,
@@ -234,6 +276,15 @@ u16 slot load/add/store → ~21 rmem ops + 7 `VEXPEXTRD` per row.
 
 ## P3-1. Sync CMake options / README with reality
 
+**Status: DONE** (with the deliberately-kept prefilter quirk re-confirmed). CMake
+options and `HAVE_TBB` restored (see P0-2); README Layout/Build/Tests/
+Benchmarks sections updated to match the tree (10 ctest entries, new test
+files, measured benchmark numbers); README intro now documents the P0-1 SAD
+flush fix and its `SADWindowSize≥17` output change. The "prefilter ignored in
+the sequential build" quirk was re-evaluated and left as-is (behavior
+preserved, documented in source and README; `seq_pre`/`seq_sub_pre`
+reference files confirm the documented no-op).
+
 - CMake dropped `USE_TBB` / `USE_AVX2` and the `HAVE_TBB` definition, but
   `find_package(TBB REQUIRED)` (line 9) and all `#ifdef HAVE_TBB` code remain:
   the TBB parallel path is **dead code** in this tree and TBB is a hard
@@ -255,6 +306,10 @@ u16 slot load/add/store → ~21 rmem ops + 7 `VEXPEXTRD` per row.
 
 ## P3-2. (Optional) Per-TU compile flags
 
+**Status: DONE.** `-mavx2` is now a `set_source_files_properties` per-TU flag on
+`src/SparseStereoBM_AVX2.cpp` only (MSVC: `/arch:AVX2`); nothing else in the
+build requires the AVX2 target.
+
 Move `-mavx2` from target-wide (`CMakeLists:27`) to a
 `set_source_files_properties(src/SparseStereoBM_AVX2.cpp PROPERTIES
 COMPILE_OPTIONS "-mavx2")` so the target no longer needs the flag globally
@@ -264,26 +319,25 @@ Only relevant if you also keep a future AVX-512 TU (then it gets
 
 ## P3-3. (Optional) Header cleanup
 
-- `include/SparseStereoBM.h`: `_subPixelDisparityWindowSize` member is never
-  read (kernels use `SUB_PIXEL_DISPARITY_WINDOW_SIZE` directly).
-- Remove `_AVX512` declarations if P0-2a deletes the file (or keep them and
-  add `cpuHasAVX512()` per P0-2b.7).
-- `sampleCorrelationSAD_SSEParallel` is declared `static` in a public class and
-  only reachable under `HAVE_TBB` — fine to leave, but note it in the
-  README/known-issues if TBB stays dead.
+**Status: DONE.** `_subPixelDisparityWindowSize` member removed; `_AVX512`
+declarations removed (file deleted); trailing whitespace in the header
+removed. `sampleCorrelationSAD_SSEParallel` left as-is (reachable under
+`HAVE_TBB`; TBB is no longer dead — `USE_TBB=ON` builds are tested).
 
 ---
 
 ## Final verification checklist (run after all P0/P1 items)
 
-- [ ] `cmake -S . -B build_seq && cmake --build build_seq -j` succeeds.
-- [ ] `nm -C libSparseStereoBM.so | grep -c cpuHasAVX2` → 1 (no duplicate symbols).
-- [ ] All 5 original reference tests pass with **unchanged** expected outputs
+- [x] `cmake -S . -B build_seq && cmake --build build_seq -j` succeeds.
+- [x] `nm -C libSparseStereoBM.so | grep -c cpuHasAVX2` → 1 (no duplicate symbols).
+- [x] All 5 original reference tests pass with **unchanged** expected outputs
       (they use `SADWS=15`).
-- [ ] New `SADWS=17`/`SADWS=31` tests (P1-2) pass; probe8/probe9 scenarios
-      return disparity 20.
-- [ ] `bench_kernels`: all `match=yes`; prefilter ≥ 1.2× vs SSE (was 0.89×).
+- [x] New `SADWS=17`/`SADWS=31` tests (P1-2) pass; probe8/probe9 scenarios
+      return the full-window argmin (disparity −20 under the library's
+      left−right sign convention; magnitude 20 as stated above).
+- [x] `bench_kernels`: all `match=yes`; prefilter 1.42× vs SSE (was 0.89×).
 - [ ] If P2 items done: bit-exactness harness passes for all tested
-      `sad_ws`/`ipl_ws`; new speedups measured and README updated.
-- [ ] README "Benchmarks" and "Layout" match the tree; changelog notes the
+      `sad_ws`/`ipl_ws`; new speedups measured and README updated.  *(skipped —
+      optional, not done)*
+- [x] README "Benchmarks" and "Layout" match the tree; changelog notes the
       `SADWindowSize≥17` output change.

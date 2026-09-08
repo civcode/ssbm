@@ -1,0 +1,3 @@
+argmin_flip: -20.000000
+lost_rows_only: -20.000000
+flush_repro ok

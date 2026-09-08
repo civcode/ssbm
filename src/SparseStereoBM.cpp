@@ -283,11 +283,20 @@ namespace mycv
 		}
 		/* end forward path of stereo matching */
 
-		if(!overflow_possible || (overflow_possible && !coppied_sad16)) 
+		if(!overflow_possible || !coppied_sad16)
 		{//all data is in sad16 -> copy to sad32
 			for(int i=0; i<drange; i++)
 			{
 				sad32[i] = static_cast<unsigned int>(sad16[i]);
+			}
+		}
+		else
+		{/* the residual rows accumulated after the last flush are still in sad16;
+		 * they must be added to the flushed partial sums in sad32 (sad32 was
+		 * zeroed by the caller before the call) */
+			for(int i=0; i<drange; i++)
+			{
+				sad32[i] += static_cast<unsigned int>(sad16[i]);
 			}
 		}
 		/* clean up: nothing to free, sad16 is owned by the caller */
