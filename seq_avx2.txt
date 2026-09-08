@@ -1,1 +1,0 @@
-pipeline: size=320x240 npts=271 subpixel=0 prefilter=0 avx2=1 tbb=0 iters=100 | best    0.215 ms   median    0.219 ms   avg    0.220 ms
