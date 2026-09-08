@@ -45,22 +45,39 @@ echo " 1. KERNEL A/B  (build_seq; medians, both variants in one binary)"
 echo "============================================================================="
 ./build_seq/bench_kernels
 
+# --- SAD kernel A/B over all 1000 keypoints (needs the AVX2 build) -----------
+echo
+echo "==============================================================================="
+echo " 2. SAD KERNEL A/B  computeSADvector SSE vs AVX2, 1000 kpts, ndisp 64..240"
+echo "============================================================================="
+./build_seq/bench_sad_kernels 20
+
 # --- end-to-end A/B at three image sizes --------------------------------------
 for spec in "320 240 300" "640 480 150" "1280 960 50"; do
 	set -- $spec
 	echo
 	echo "==============================================================================="
-	echo " 2. PIPELINE A/B  ${1}x${2}, ${3} iters, 4 modes x 4 builds (medians, ms/run)"
+	echo " 3. PIPELINE A/B  ${1}x${2}, ${3} iters, 4 modes x 4 builds (medians, ms/run)"
 	echo "============================================================================="
 	for dir in build_seq build_seq_sse build_tbb build_tbb_sse; do
 		run_mode "$dir" "$3" "$1" "$2"
 	done
 done
 
+# --- SAD-vector cost vs disparity range (sequential vs parallel) --------------
+echo
+echo "==============================================================================="
+echo " 4. SAD VECTOR A/B  640x480, 1000 random kpts, ndisp 64..240, 20 iters"
+echo "    (sequential vs parallel variant of the SAD-vector matcher)"
+echo "============================================================================="
+for dir in build_seq build_seq_sse build_tbb build_tbb_sse; do
+	./"$dir"/bench_sad 20
+done
+
 # --- regression check ----------------------------------------------------------
 echo
 echo "==============================================================================="
-echo " 3. REGRESSION  (expected-output diffs in all four builds)"
+echo " 5. REGRESSION  (expected-output diffs in all four builds)"
 echo "============================================================================="
 for dir in build_seq build_seq_sse build_tbb build_tbb_sse; do
 	(cd "$dir" && ctest 2>&1 | grep -E "tests passed|tests failed") | sed "s/^/  $dir: /"

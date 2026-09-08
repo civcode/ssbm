@@ -1,0 +1,25 @@
+bench_sad: size=640x480 npts=1000 sadws=15 subpixel=0 prefilter=0 iters=20 avx2=1 tbb=1 seed=987654321 | ndisp  best[ms]  median[ms]  avg[ms]
+ndisp=  64     0.099      0.113      0.118   (valid=829)
+checksum ndisp=64 valid=829 sum=-1573.000000
+ndisp=  80     0.099      0.110      0.110   (valid=829)
+checksum ndisp=80 valid=829 sum=-1647.000000
+ndisp=  96     0.101      0.110      0.111   (valid=826)
+checksum ndisp=96 valid=826 sum=-1602.000000
+ndisp= 112     0.103      0.109      0.111   (valid=824)
+checksum ndisp=112 valid=824 sum=-1477.000000
+ndisp= 128     0.108      0.111      0.112   (valid=821)
+checksum ndisp=128 valid=821 sum=-1215.000000
+ndisp= 144     0.115      0.119      0.118   (valid=823)
+checksum ndisp=144 valid=823 sum=-1483.000000
+ndisp= 160     0.126      0.130      0.137   (valid=823)
+checksum ndisp=160 valid=823 sum=-1483.000000
+ndisp= 176     0.134      0.139      0.144   (valid=821)
+checksum ndisp=176 valid=821 sum=-1215.000000
+ndisp= 192     0.129      0.138      0.140   (valid=822)
+checksum ndisp=192 valid=822 sum=-1406.000000
+ndisp= 208     0.126      0.132      0.133   (valid=821)
+checksum ndisp=208 valid=821 sum=-1215.000000
+ndisp= 224     0.131      0.135      0.137   (valid=821)
+checksum ndisp=224 valid=821 sum=-1215.000000
+ndisp= 240     0.137      0.141      0.143   (valid=821)
+checksum ndisp=240 valid=821 sum=-1215.000000

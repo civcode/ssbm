@@ -47,6 +47,8 @@ ssbm-final/
     ├── test_flush_repro.cpp  # end-to-end regression for the SAD flush bug
     ├── bench_kernels.cpp     # SSE vs AVX2 kernel A/B benchmark
     ├── bench_pipeline.cpp    # full operator() end-to-end benchmark
+    ├── bench_sad.cpp         # SAD-vector cost vs nDisparities (1000 random kpts)
+    ├── bench_sad_kernels.cpp # SSE vs AVX2 computeSADvector over all 1000 kpts
     ├── compare.sh            # runs a test binary and diffs stdout vs expected
     ├── run_bench.sh          # builds all four configs and runs the bench suite
     └── expected/             # reference outputs, one file per build/mode combo
@@ -117,6 +119,11 @@ so prefilter-only runs need a dummy first argument (`x pre`).
 
 ## Benchmarks (SSE vs AVX2)
 
+Results are reported in [`benchmarks/report.md`](benchmarks/report.md)
+(sequential vs parallel matcher, and SSE vs AVX2 `computeSADvector` over
+1000 random keypoints, 640x480, ndisp 64..240); raw outputs live in
+`benchmarks/raw/`.
+
 ```sh
 ./tests/run_bench.sh     # builds all four configs, runs the full suite, re-runs ctest
 ```
@@ -138,6 +145,19 @@ Two bench executables (built into every config):
 - `bench_pipeline [sub] [pre] [iters=100] [W=320 H=240]` — full
   `operator()` on the scaled synthetic pair (271 points at 320x240, up to
   ~4700 at 1280x960). Compare the same mode across the four builds.
+- `bench_sad [iters=20] [sadws=15] [npts=1000] [W=640 H=480] [seed]` —
+  SAD-vector cost (subpixel off, prefilter off) over 1000 random keypoints
+  on a 640x480 synthetic pair, sweeping `nDisparities` over
+  `{64, 80, 96, ..., 240}` (64 + 16*k). Run the same binary in the
+  sequential (`build_seq`) and parallel (`build_tbb`) builds to compare the
+  sequential vs parallel variant; the printed checksums must be identical
+  across builds.
+- `bench_sad_kernels [iters=20] [sadws=15] [npts=1000] [W=640 H=480]` —
+  direct A/B of `computeSADvector` (SSE) vs `computeSADvector_AVX2` (AVX2),
+  computing the SAD vector for all 1000 keypoints per run, over the same
+  `nDisparities` sweep. Only meaningful in AVX2 builds (with
+  `USE_AVX2=OFF` the `_AVX2` kernel forwards to SSE); verifies the outputs
+  are bit-exact.
 
 Typical results (medians, this machine: AVX2 CPU, Release):
 subpixel kernel **~1.48x** at `ipl_ws=32`, SAD kernel 1.0-1.7x (gains scale

@@ -57,6 +57,11 @@ endif()
 # SSE implementations on CPUs without AVX2. With USE_AVX2=OFF the AVX2
 # translation unit is compiled without AVX2 and its #else fallback forwards
 # everything to the SSE implementations (all-SSE build).
+if(USE_AVX2)
+    # Exposed to the public interface so benchmarks can report whether the
+    # _AVX2 entry points contain real AVX2 code or forward to the SSE ones.
+    target_compile_definitions(SparseStereoBM PUBLIC SSBM_USE_AVX2)
+endif()
 if(MSVC)
     if(USE_AVX2)
         set_source_files_properties(src/SparseStereoBM_AVX2.cpp
@@ -112,6 +117,17 @@ if(BUILD_TESTING)
 
     add_executable(bench_pipeline tests/bench_pipeline.cpp)
     target_link_libraries(bench_pipeline PRIVATE SparseStereoBM)
+
+    # bench_sad: SAD-vector cost over 1000 random keypoints (640x480) as a
+    # function of nDisparities {64, 80, ..., 240}; compare the same binary
+    # across the seq / tbb builds (sequential vs parallel variant).
+    add_executable(bench_sad tests/bench_sad.cpp)
+    target_link_libraries(bench_sad PRIVATE SparseStereoBM)
+
+    # bench_sad_kernels: A/B of computeSADvector (SSE) vs computeSADvector_AVX2
+    # over all 1000 keypoints for each nDisparities (forward pass only).
+    add_executable(bench_sad_kernels tests/bench_sad_kernels.cpp)
+    target_link_libraries(bench_sad_kernels PRIVATE SparseStereoBM)
 
     if(USE_TBB)
         set(SSBM_VARIANT tbb)
