@@ -14,6 +14,13 @@ option(USE_TBB "Use the TBB parallel path (defines HAVE_TBB)" OFF)
 # AVX2 kernels on AVX2 CPUs). With OFF the AVX2 TU is compiled without -mavx2
 # and its #else fallback forwards everything to the SSE implementations.
 option(USE_AVX2 "Compile the AVX2 kernels (runtime dispatch selects them on AVX2 CPUs)" ON)
+# Compile the AVX-512 translation unit with -mavx512f -mavx512bw -mavx512vl
+# (-mavx2 is included: AVX2 is a prerequisite of AVX512F on every shipping
+# CPU, and the TU uses 256-bit AVX2 loads/stores). Runtime dispatch
+# selects the AVX-512 kernels on AVX-512 CPUs. With OFF
+# the AVX-512 TU is compiled without AVX-512 and its #else fallback forwards
+# everything to the AVX2/SSE implementations.
+option(USE_AVX512 "Compile the AVX-512 kernels (runtime dispatch selects them on AVX-512 CPUs)" ON)
 option(BUILD_TESTING "Build the test executables" ON)
 
 # --- dependencies -------------------------------------------------------------
@@ -31,6 +38,7 @@ endif()
 set(LIB_SOURCES
     src/SparseStereoBM.cpp
     src/SparseStereoBM_AVX2.cpp
+    src/SparseStereoBM_AVX512.cpp
 )
 
 add_library(SparseStereoBM SHARED ${LIB_SOURCES})
@@ -62,15 +70,27 @@ if(USE_AVX2)
     # _AVX2 entry points contain real AVX2 code or forward to the SSE ones.
     target_compile_definitions(SparseStereoBM PUBLIC SSBM_USE_AVX2)
 endif()
+if(USE_AVX512)
+    # Same for the _AVX512 entry points.
+    target_compile_definitions(SparseStereoBM PUBLIC SSBM_USE_AVX512)
+endif()
 if(MSVC)
     if(USE_AVX2)
         set_source_files_properties(src/SparseStereoBM_AVX2.cpp
             PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     endif()
+    if(USE_AVX512)
+        set_source_files_properties(src/SparseStereoBM_AVX512.cpp
+            PROPERTIES COMPILE_OPTIONS "/arch:AVX512") # implies /arch:AVX2
+    endif()
 else()
     if(USE_AVX2)
         set_source_files_properties(src/SparseStereoBM_AVX2.cpp
             PROPERTIES COMPILE_OPTIONS "-mavx2")
+    endif()
+    if(USE_AVX512)
+        set_source_files_properties(src/SparseStereoBM_AVX512.cpp
+            PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl;-mavx2")
     endif()
 endif()
 
@@ -128,6 +148,15 @@ if(BUILD_TESTING)
     # over all 1000 keypoints for each nDisparities (forward pass only).
     add_executable(bench_sad_kernels tests/bench_sad_kernels.cpp)
     target_link_libraries(bench_sad_kernels PRIVATE SparseStereoBM)
+
+    # bench_avx512: A/B of the SSE vs AVX2 vs AVX-512 variants of the three
+    # SIMD kernels (computeSADvector / computeSubpixelDisparity /
+    # prefilterXSobel) over 1000 synthetic keypoints, plus the full
+    # sampleCorrelationSAD matcher (SSE vs AVX512). Intended for the
+    # USE_AVX512=ON build; with USE_AVX512=OFF the AVX512 column forwards to
+    # AVX2 (1.00x sanity check).
+    add_executable(bench_avx512 tests/bench_avx512.cpp)
+    target_link_libraries(bench_avx512 PRIVATE SparseStereoBM)
 
     if(USE_TBB)
         set(SSBM_VARIANT tbb)

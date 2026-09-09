@@ -148,7 +148,9 @@ namespace mycv
 					
 					/* Subpixel precision by interpolation */
 					if(subpixel_resolution)
-						if (cpuHasAVX2())
+						if (cpuHasAVX512())
+							SparseStereoBM::computeSubpixelDisparity_AVX512(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
+						else if (cpuHasAVX2())
 							SparseStereoBM::computeSubpixelDisparity_AVX2(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
 						else
 							SparseStereoBM::computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
@@ -423,7 +425,9 @@ namespace mycv
 					
 					/* Subpixel precision by interpolation */
 					if(subpixel_resolution)
-						if (cpuHasAVX2())
+						if (cpuHasAVX512())
+							computeSubpixelDisparity_AVX512(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
+						else if (cpuHasAVX2())
 							computeSubpixelDisparity_AVX2(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
 						else
 							computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());

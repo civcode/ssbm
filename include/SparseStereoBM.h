@@ -67,6 +67,11 @@ namespace mycv
 		static void computeSubpixelDisparity_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16);
 		static void prefilterXSobel_AVX2(const cv::Mat& src, cv::Mat& dst, int ftzero);
 
+		static void computeSADvector_AVX512(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16);
+		static void computeSubpixelDisparity_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16);
+		static void prefilterXSobel_AVX512(const cv::Mat& src, cv::Mat& dst, int ftzero);
+		void sampleCorrelationSAD_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution);
+
 	private:
 		void sampleCorrelationSAD_SSEParallel(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution, int nDisparities);
 
@@ -79,5 +84,6 @@ namespace mycv
 	};
 
 	bool cpuHasAVX2();
+	bool cpuHasAVX512();
 }
 #endif

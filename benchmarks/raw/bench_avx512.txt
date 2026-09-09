@@ -1,0 +1,55 @@
+bench_avx512: size=640x480 npts=1000 sadws=15 iters=20 avx2_cpu=1 avx512_cpu=1 avx512_build=1 | medians over 9 rounds x 20 iters
+
+== computeSADvector  (mrow/col per keypoint, sad_ws=15) ==
+ndisp   SSE[ms]   AVX2[ms]  AVX512[ms]  speedupA2  speedup512  throughput512[Mpix-pair/s]  match
+ndisp=  64      0.584       0.566       0.578        1.03x        1.01x         23288.3        yes
+ndisp=  80      0.681       0.637       0.576        1.07x        1.18x         28780.2        yes
+ndisp=  96      0.784       0.707       0.608        1.11x        1.29x         32257.4        yes
+ndisp= 112      0.884       0.772       0.689        1.15x        1.28x         32736.4        yes
+ndisp= 128      0.984       0.854       1.216        1.15x        0.81x         20863.7        yes
+ndisp= 144      1.076       0.899       0.617        1.20x        1.74x         45563.8        yes
+ndisp= 160      1.179       0.973       0.842        1.21x        1.40x         36538.7        yes
+ndisp= 176      1.257       1.012       0.891        1.24x        1.41x         37460.9        yes
+ndisp= 192      1.341       1.072       0.984        1.25x        1.36x         36463.6        yes
+ndisp= 208      1.427       1.140       0.771        1.25x        1.85x         49669.8        yes
+ndisp= 224      1.503       1.174       0.984        1.28x        1.53x         41286.2        yes
+ndisp= 240      1.580       1.222       1.025        1.29x        1.54x         41767.0        yes
+
+== computeSubpixelDisparity  (ipl_ws=32, dispval from ndisp=120 forward SAD) ==
+  1000 keypoints, one full pass                SSE     0.228 ms   AVX2     0.157 ms   AVX512     0.120 ms   speedup512   1.91x   match yes
+
+== prefilterXSobel  (640x480, ftzero=31) ==
+  one full image                               SSE     0.022 ms   AVX2     0.015 ms   AVX512     0.011 ms   speedup512   2.01x   match yes
+
+== sampleCorrelationSAD  (full matcher, all keypoints) ==
+ndisp  subpx  SSE[ms]  AVX512[ms]  speedup  valid  bit-exact(disp)
+ndisp=  64  sub=0     0.908      0.896     1.01x     829  yes
+ndisp=  64  sub=1     1.001      0.997     1.00x     829  yes
+ndisp=  80  sub=0     1.042      0.955     1.09x     829  yes
+ndisp=  80  sub=1     1.139      1.052     1.08x     829  yes
+ndisp=  96  sub=0     1.167      1.042     1.12x     826  yes
+ndisp=  96  sub=1     1.260      1.135     1.11x     826  yes
+ndisp= 112  sub=0     1.289      1.180     1.09x     824  yes
+ndisp= 112  sub=1     1.383      1.273     1.09x     824  yes
+ndisp= 128  sub=0     1.427      1.882     0.76x     821  yes
+ndisp= 128  sub=1     1.520      1.977     0.77x     821  yes
+ndisp= 144  sub=0     1.522      1.140     1.33x     823  yes
+ndisp= 144  sub=1     1.617      1.233     1.31x     823  yes
+ndisp= 160  sub=0     1.648      1.471     1.12x     823  yes
+ndisp= 160  sub=1     1.744      1.565     1.11x     823  yes
+ndisp= 176  sub=0     1.727      1.560     1.11x     821  yes
+ndisp= 176  sub=1     1.822      1.654     1.10x     821  yes
+ndisp= 192  sub=0     1.834      1.710     1.07x     822  yes
+ndisp= 192  sub=1     1.928      1.804     1.07x     822  yes
+ndisp= 208  sub=0     1.949      1.445     1.35x     821  yes
+ndisp= 208  sub=1     2.042      1.538     1.33x     821  yes
+ndisp= 224  sub=0     2.020      1.758     1.15x     821  yes
+ndisp= 224  sub=1     2.115      1.853     1.14x     821  yes
+ndisp= 240  sub=0     2.107      1.837     1.15x     821  yes
+ndisp= 240  sub=1     2.202      1.931     1.14x     821  yes
+
+SUMMARY -- AVX-512 vs SSE, computeSADvector over 1000 keypoints (640x480):
+  slowest 1000-keypoint SAD pass (AVX512): 1.216 ms  (ndisp=128)
+  speedup over SSE: 0.81x (ndisp=128) .. 1.85x (best)
+  => the AVX-512 SAD kernel is the main end-to-end win; see section 4 for the
+     full sampleCorrelationSAD matcher (SSE vs AVX512) at each ndisp/subpixel.

@@ -2,6 +2,8 @@ s project has an MCP server named `cpp-tools` backed by mcp-cpp.
 
 Use mcp-cpp when semantic C/C++ understanding would be useful.
 
+Use set(CMAKE_EXPORT_COMPILE_COMMANDS ON) in CMakeLists.txt for mcp-cpp.
+
 Prefer it for:
 
 - locating C++ classes, functions, methods, and symbols
