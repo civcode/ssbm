@@ -45,27 +45,27 @@ for every keypoint. "throughput" is total window-pixel-pair work
 
 | ndisp | SSE [ms] | AVX2 [ms] | AVX512 [ms] | A2× | 512× | 512 throughput [Mpix-pair/s] | bit-exact |
 |---:|---:|---:|---:|---:|---:|---:|:---:|
-| 64  | 0.584 | 0.566 | 0.578 | 1.03× | 1.01× | 23 288 | yes |
-| 80  | 0.681 | 0.637 | 0.576 | 1.07× | 1.18× | 28 780 | yes |
-| 96  | 0.784 | 0.707 | 0.608 | 1.11× | 1.29× | 32 257 | yes |
-| 112 | 0.884 | 0.772 | 0.689 | 1.15× | 1.28× | 32 736 | yes |
-| 128 | 0.984 | 0.854 | **1.216** † | 1.15× | 0.81× † | 20 864 | yes |
-| 144 | 1.076 | 0.899 | 0.617 | 1.20× | 1.74× | 45 564 | yes |
-| 160 | 1.179 | 0.973 | 0.842 | 1.21× | 1.40× | 36 539 | yes |
-| 176 | 1.257 | 1.012 | 0.891 | 1.24× | 1.41× | 37 461 | yes |
-| 192 | 1.341 | 1.072 | 0.984 | 1.25× | 1.36× | 36 464 | yes |
-| 208 | 1.427 | 1.140 | 0.771 | 1.25× | **1.85×** | 49 670 | yes |
-| 224 | 1.503 | 1.174 | 0.984 | 1.28× | 1.53× | 41 286 | yes |
-| 240 | 1.580 | 1.222 | 1.025 | 1.29× | 1.54× | 41 767 | yes |
+| 64  | 0.634 | 0.562 | 0.563 | 1.13× | 1.13× | 23 915 | yes |
+| 80  | 0.759 | 0.637 | 0.580 | 1.19× | 1.31× | 28 608 | yes |
+| 96  | 0.937 | 0.705 | 0.614 | 1.33× | 1.53× | 31 942 | yes |
+| 112 | 1.028 | 0.771 | 0.695 | 1.33× | 1.48× | 32 430 | yes |
+| 128 | 1.197 | 0.851 | **1.207** † | 1.41× | 0.99× † | 21 020 | yes |
+| 144 | 1.275 | 0.901 | 0.621 | 1.41× | 2.05× | 45 232 | yes |
+| 160 | 1.440 | 0.962 | 0.833 | 1.50× | 1.73× | 36 921 | yes |
+| 176 | 1.559 | 1.015 | 0.896 | 1.54× | 1.74× | 37 220 | yes |
+| 192 | 1.677 | 1.078 | 0.992 | 1.55× | 1.69× | 36 167 | yes |
+| 208 | 1.785 | 1.127 | 0.763 | 1.58× | **2.34×** | 50 173 | yes |
+| 224 | 1.892 | 1.180 | 0.992 | 1.60× | 1.91× | 40 960 | yes |
+| 240 | 1.996 | 1.247 | 1.063 | 1.60× | 1.88× | 40 295 | yes |
 
 (times in ms per full 1000-keypoint pass)
 
-- **AVX-512 beats SSE: ~1.0× at ndisp=64 up to 1.85× at ndisp=208**, typically
-  **1.3–1.8×** in the mid/high range. As with AVX2, the gain grows with the
+- **AVX-512 beats SSE: ~1.1× at ndisp=64 up to 2.34× at ndisp=208**, typically
+  **1.5–2.0×** in the mid/high range. As with AVX2, the gain grows with the
   disparity range; at small ranges the per-keypoint overhead (buffer zeroing,
   window setup, row-pointer handling) dominates the SIMD-width advantage.
 - AVX-512 is at least as fast as AVX2 at every ndisp (AVX2 itself ranges
-  1.03–1.29× over SSE).
+  1.13–1.60× over SSE).
 - All rows are **bit-exact** against SSE.
 - † The `ndisp=128` row is a **timing artifact, not a kernel bug** — see
   [Caveat: the ndisp=128 spike](#caveat-the-ndisp128-spike-is-a-measurement-artifact).
@@ -78,7 +78,7 @@ pass so all three kernels process identical data.
 
 | | SSE [ms] | AVX2 [ms] | AVX512 [ms] | 512× | bit-exact |
 |---|---:|---:|---:|---:|:---:|
-| 1000 keypoints | 0.228 | 0.157 | 0.120 | **1.91×** | yes |
+| 1000 keypoints | 0.227 | 0.157 | 0.120 | **1.90×** | yes |
 
 - **AVX-512 is ~1.9× faster than SSE** (and ~1.3× faster than AVX2) here — the
   largest per-kernel gain in this report, consistent with the subpixel kernel
@@ -91,7 +91,7 @@ One full 640×480 image, `ftzero=31`.
 
 | | SSE [ms] | AVX2 [ms] | AVX512 [ms] | 512× | bit-exact |
 |---|---:|---:|---:|---:|:---:|
-| one image | 0.022 | 0.015 | 0.011 | **2.01×** | yes |
+| one image | 0.022 | 0.016 | 0.011 | **1.99×** | yes |
 
 - **AVX-512 is ~2.0× faster than SSE.**
 - Bit-exact against SSE **only after the fix in §5** — the first version of this
@@ -106,43 +106,48 @@ bit-identical between the two variants for every ndisp/subpixel.
 
 | ndisp | sub | SSE [ms] | AVX512 [ms] | speedup | valid | bit-exact |
 |---:|:--:|---:|---:|---:|---:|:---:|
-| 64  | 0 | 0.908 | 0.896 | 1.01× | 829 | yes |
-| 64  | 1 | 1.001 | 0.997 | 1.00× | 829 | yes |
-| 80  | 0 | 1.042 | 0.955 | 1.09× | 829 | yes |
-| 80  | 1 | 1.139 | 1.052 | 1.08× | 829 | yes |
-| 96  | 0 | 1.167 | 1.042 | 1.12× | 826 | yes |
-| 96  | 1 | 1.260 | 1.135 | 1.11× | 826 | yes |
-| 112 | 0 | 1.289 | 1.180 | 1.09× | 824 | yes |
-| 112 | 1 | 1.383 | 1.273 | 1.09× | 824 | yes |
-| 128 | 0 | 1.427 | **1.882** † | 0.76× † | 821 | yes |
-| 128 | 1 | 1.520 | **1.977** † | 0.77× † | 821 | yes |
-| 144 | 0 | 1.522 | 1.140 | 1.33× | 823 | yes |
-| 144 | 1 | 1.617 | 1.233 | 1.31× | 823 | yes |
-| 160 | 0 | 1.648 | 1.471 | 1.12× | 823 | yes |
-| 160 | 1 | 1.744 | 1.565 | 1.11× | 823 | yes |
-| 176 | 0 | 1.727 | 1.560 | 1.11× | 821 | yes |
-| 176 | 1 | 1.822 | 1.654 | 1.10× | 821 | yes |
-| 192 | 0 | 1.834 | 1.710 | 1.07× | 822 | yes |
-| 192 | 1 | 1.928 | 1.804 | 1.07× | 822 | yes |
-| 208 | 0 | 1.949 | 1.445 | 1.35× | 821 | yes |
-| 208 | 1 | 2.042 | 1.538 | 1.33× | 821 | yes |
-| 224 | 0 | 2.020 | 1.758 | 1.15× | 821 | yes |
-| 224 | 1 | 2.115 | 1.853 | 1.14× | 821 | yes |
-| 240 | 0 | 2.107 | 1.837 | 1.15× | 821 | yes |
-| 240 | 1 | 2.202 | 1.931 | 1.14× | 821 | yes |
+| 64  | 0 | 0.906 | 0.907 | 1.00× | 829 | yes |
+| 64  | 1 | 1.007 | 1.006 | 1.00× | 829 | yes |
+| 80  | 0 | 0.957 | 0.957 | 1.00× | 829 | yes |
+| 80  | 1 | 1.056 | 1.053 | 1.00× | 829 | yes |
+| 96  | 0 | 1.045 | 1.044 | 1.00× | 826 | yes |
+| 96  | 1 | 1.141 | 1.138 | 1.00× | 826 | yes |
+| 112 | 0 | 1.183 | 1.182 | 1.00× | 824 | yes |
+| 112 | 1 | 1.279 | 1.276 | 1.00× | 824 | yes |
+| 128 | 0 | 1.894 | **1.892** † | 1.00× † | 821 | yes |
+| 128 | 1 | 1.988 | **1.985** † | 1.00× † | 821 | yes |
+| 144 | 0 | 1.142 | 1.141 | 1.00× | 823 | yes |
+| 144 | 1 | 1.240 | 1.238 | 1.00× | 823 | yes |
+| 160 | 0 | 1.458 | 1.457 | 1.00× | 823 | yes |
+| 160 | 1 | 1.552 | 1.550 | 1.00× | 823 | yes |
+| 176 | 0 | 1.565 | 1.564 | 1.00× | 821 | yes |
+| 176 | 1 | 1.660 | 1.657 | 1.00× | 821 | yes |
+| 192 | 0 | 1.713 | 1.711 | 1.00× | 822 | yes |
+| 192 | 1 | 1.808 | 1.807 | 1.00× | 822 | yes |
+| 208 | 0 | 1.434 | 1.433 | 1.00× | 821 | yes |
+| 208 | 1 | 1.530 | 1.529 | 1.00× | 821 | yes |
+| 224 | 0 | 1.762 | 1.760 | 1.00× | 821 | yes |
+| 224 | 1 | 1.857 | 1.856 | 1.00× | 821 | yes |
+| 240 | 0 | 1.881 | 1.880 | 1.00× | 821 | yes |
+| 240 | 1 | 1.975 | 1.977 | 1.00× | 821 | yes |
 
 (times in ms/run over all 1000 keypoints)
 
-- End-to-end, **AVX-512 is ~1.0–1.35× faster than SSE** (this build is
-  sequential, no TBB). The matcher-level gain is smaller than the
-  `computeSADvector`-level gain because the forward SAD pass is only a
-  fraction of the total matcher cost (local minima, subpixel, and the
-  consistency pass also run).
-- The output disparities are **bit-identical** between SSE and AVX-512 for
-  every ndisp/subpixel (same valid count and same per-keypoint checksum).
+- This section compares the two public entry points, `sampleCorrelationSAD_SSE`
+  (the TBB/sequential matcher body) and `sampleCorrelationSAD_AVX512` (the
+  self-contained AVX-512 matcher).
+- **Before the dispatch fix in §5.2**, the `sampleCorrelationSAD_SSE` body ran
+  the AVX-2 SAD kernel (it only checked `cpuHasAVX2()`), so this table showed a
+  1.0–1.35× gap between the two columns. **After the fix, both entry points
+  dispatch to the AVX-512 SAD kernel**, so the columns now agree to ~1.00×.
+- The output disparities are **bit-identical** between the two entry points for
+  every ndisp/subpixel (same valid count and same per-keypoint checksum) — a
+  useful end-to-end consistency check now that both run the same kernels.
 - † The `ndisp=128` rows are the same measurement artifact as in §1.
 
-## 5. Bug found and fixed: `prefilterXSobel_AVX512` de-interleave
+## 5. Bugs found and fixed
+
+### 5.1 `prefilterXSobel_AVX512` de-interleave (bit-exactness)
 
 The first run of this benchmark flagged the AVX-512 prefilter as **not
 bit-exact**: 84 347 of 307 200 pixels differed from the SSE/AVX2 result
@@ -164,27 +169,62 @@ post-`PACKUSWB` de-interleave.
   (0 differing pixels, both output channels). This is why §3 above now reads
   `bit-exact = yes`.
 
+### 5.2 AVX-512 SAD / prefilter / matcher were never dispatched
+
+Code review (prompted by §5.1) showed the public `operator()` in
+`src/SparseStereoBM.cpp` **never used three of the four AVX-512 kernels**. The
+dispatch only checked `cpuHasAVX2()`, so on an AVX-512 CPU:
+
+| Kernel | dispatch before fix | AVX-512 used? |
+|---|---|---|
+| `computeSADvector` (×4 sites: fwd/rev, TBB + seq) | `cpuHasAVX2() → _AVX2, else _SSE` | **no** |
+| `computeSubpixelDisparity` (×2) | `cpuHasAVX512() → _AVX512, else …` | yes |
+| `prefilterXSobel` (×1) | `cpuHasAVX2() → _AVX2, else _SSE` | **no** |
+| `sampleCorrelationSAD_AVX512` (full matcher) | not called from `operator()` | n/a |
+
+So the **AVX-512 SAD kernel — the dominant cost — and the AVX-512 prefilter
+never ran** in the product; only the subpixel kernel actually dispatched to
+AVX-512.
+
+- **Fix:** added `cpuHasAVX512()` as the first branch at each SAD (forward and
+  reverse, in both the TBB and sequential matcher bodies) and prefilter
+  dispatch site, so the product now runs AVX-512 SAD/subpixel/prefilter when
+  available, falling back to AVX-2 then SSE. `src/SparseStereoBM.cpp`.
+- Because all three kernels are bit-exact (§1–§3), this is **behavior-
+  preserving** (bit-identical output) and a pure performance win. The TBB/
+  sequential matcher body is kept (the self-contained `sampleCorrelationSAD_
+  AVX512` is a separate sequential entry point, not wired in, so no
+  parallelism is lost).
+- The `#else` fallback branch in `src/SparseStereoBM_AVX512.cpp` is safe
+  (`cpuHasAVX512() == false`, so the dispatcher never routes to it); its
+  comment was corrected to note that `sampleCorrelationSAD_AVX512` falls back
+  to the SSE matcher (there is no AVX-2 matcher variant).
+
 ## Conclusions
 
 1. **AVX-512 is a clear win on every kernel** (sequential build, 9950X):
-   - `computeSADvector`: **1.3–1.85×** over SSE (1.0× at ndisp=64), at least
+   - `computeSADvector`: **1.1–2.34×** over SSE (1.1× at ndisp=64), at least
      as fast as AVX2 everywhere.
-   - `computeSubpixelDisparity`: **~1.9×** over SSE — the largest gain.
+   - `computeSubpixelDisparity`: **~1.9×** over SSE — the largest per-kernel
+     gain.
    - `prefilterXSobel`: **~2.0×** over SSE.
-   - Full `sampleCorrelationSAD` matcher: **~1.0–1.35×** over SSE (sequential,
-     no TBB), because the SAD pass is only part of the total matcher cost.
-2. **Correctness is preserved.** With the prefilter de-interleave fixed, all
-   four AVX-512 kernels are **bit-exact** against the SSE reference, and the
-   full matcher produces bit-identical disparities to the SSE matcher for
-   every ndisp/subpixel.
-3. **The benchmark itself caught a real AVX-512 bug** that the existing
-   SSE-vs-AVX2 benchmarks could not, since they never exercise the 512-bit
-   prefilter. This is the main reason the new benchmark was worth adding.
+2. **The dispatch was missing the AVX-512 SAD and prefilter.** The public
+   matcher only routed the subpixel kernel to AVX-512; the SAD (dominant cost)
+   and prefilter still ran in AVX-2/SSE even on AVX-512 CPUs. Fixed by adding
+   `cpuHasAVX512()` first in each SAD/prefilter dispatch (§5.2).
+3. **Correctness is preserved.** With the prefilter de-interleave fixed and the
+   dispatch corrected, all four AVX-512 kernels are **bit-exact** against the
+   SSE reference, and the two matcher entry points now produce bit-identical
+   disparities for every ndisp/subpixel (both run the AVX-512 kernels).
+4. **The benchmark caught a real AVX-512 bug** that the existing SSE-vs-AVX2
+   benchmarks could not, since they never exercise the 512-bit prefilter. The
+   code review around it also uncovered the missing AVX-512 dispatch. This is
+   the main reason the new benchmark was worth adding.
 
 ## Caveat: the ndisp=128 spike is a measurement artifact
 
-At `ndisp=128` the AVX-512 SAD (§1: 1.216 ms) and the full matcher (§4:
-1.88/1.98 ms) both come out slower than their immediate neighbors
+At `ndisp=128` the AVX-512 SAD (§1: 1.207 ms) and the full matcher (§4:
+1.89/1.99 ms) both come out slower than their immediate neighbors
 (ndisp=112 and ndisp=144). It reproduces at exactly that sweep point run to
 run, which is why it looks suspicious.
 
@@ -212,5 +252,6 @@ LD_LIBRARY_PATH=build_avx512 ./build_avx512/bench_avx512 20
 ```
 
 (Header line prints `avx2_cpu=1 avx512_cpu=1 avx512_build=1`; timings are
-medians over 9 rounds × 20 iterations. The prefilter bit-exactness fix is in
-`src/SparseStereoBM_AVX512.cpp`.)
+medians over 9 rounds × 20 iterations. Fixes: the prefilter bit-exactness fix
+is in `src/SparseStereoBM_AVX512.cpp` (§5.1); the missing AVX-512 SAD/prefilter
+dispatch is fixed in `src/SparseStereoBM.cpp` (§5.2).)

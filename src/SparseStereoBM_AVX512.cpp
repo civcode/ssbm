@@ -702,10 +702,13 @@ namespace mycv
 
 #else
 
-// This translation unit was compiled without the AVX-512 target: the
-// "AVX512" entry points forward to the AVX2 implementations (which
-// themselves fall back to SSE when the AVX2 TU was built without -mavx2),
-// and the dispatcher reports AVX-512 as unavailable, so behaviour is
+// This translation unit was compiled without the AVX-512 target. The
+// dispatcher reports AVX-512 as unavailable (cpuHasAVX512() == false), so it
+// never routes to these entry points; the definitions below are only a
+// safety net so any direct call still resolves. The three kernels forward to
+// the AVX2 implementations (which themselves fall back to SSE when the AVX2
+// TU was built without -mavx2). sampleCorrelationSAD_AVX512 falls back to the
+// SSE matcher because there is no AVX2 matcher variant. Behaviour is
 // unchanged.
 namespace mycv
 {

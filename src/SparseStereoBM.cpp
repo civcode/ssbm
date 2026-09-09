@@ -95,7 +95,9 @@ namespace mycv
 			if(drange>0)
 			{ /* start forward path of stereo matching */
 						
-				if (cpuHasAVX2())
+				if (cpuHasAVX512())
+					SparseStereoBM::computeSADvector_AVX512(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
+				else if (cpuHasAVX2())
 					SparseStereoBM::computeSADvector_AVX2(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
 				else
 					SparseStereoBM::computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
@@ -123,7 +125,9 @@ namespace mycv
 					int sad_min0_rev;
 					
 					memset(sad32.data(), 0, drange*sizeof(unsigned int));
-					if (cpuHasAVX2())
+					if (cpuHasAVX512())
+						SparseStereoBM::computeSADvector_AVX512(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
+					else if (cpuHasAVX2())
 						SparseStereoBM::computeSADvector_AVX2(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
 					else
 						SparseStereoBM::computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
@@ -372,7 +376,9 @@ namespace mycv
 			if(drange>0)
 			{ /* start forward path of stereo matching */
 						
-				if (cpuHasAVX2())
+				if (cpuHasAVX512())
+					computeSADvector_AVX512(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
+				else if (cpuHasAVX2())
 					computeSADvector_AVX2(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
 				else
 					computeSADvector(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
@@ -400,7 +406,9 @@ namespace mycv
 					int sad_min0_rev;
 					
 					memset(sad32.data(), 0, drange*sizeof(unsigned int));
-					if (cpuHasAVX2())
+					if (cpuHasAVX512())
+						computeSADvector_AVX512(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
+					else if (cpuHasAVX2())
 						computeSADvector_AVX2(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
 					else
 						computeSADvector(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
@@ -766,7 +774,12 @@ namespace mycv
 			cv::Mat srcRight;// = right;
 			if(prefilter)
 			{
-				if (cpuHasAVX2())
+				if (cpuHasAVX512())
+				{
+					prefilterXSobel_AVX512(left,  srcLeft, 31);
+					prefilterXSobel_AVX512(right, srcRight, 31);
+				}
+				else if (cpuHasAVX2())
 				{
 					prefilterXSobel_AVX2(left,  srcLeft, 31);
 					prefilterXSobel_AVX2(right, srcRight, 31);
