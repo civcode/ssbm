@@ -782,17 +782,100 @@ namespace mycv
 
 	void SparseStereoBM::computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
-		computeSADvector(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+		computeSADvector_SSE(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
 	}
 
 	void SparseStereoBM::computeSubpixelDisparity_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
 	{
-		computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+		computeSubpixelDisparity_SSE(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+	}
+
+	void SparseStereoBM::sampleCorrelationSAD_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
+	{
+		if (!cpuHasAVX2())
+		{
+			sampleCorrelationSAD_SSE(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
+			return;
+		}
+
+		const int dmax = (_nDisparities >> 4) << 4;
+		const int wsh = SADWindowSize / 2;
+		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
+		const int buf_size = (dmax > 0) ? dmax : 1;
+
+		disparity.clear();
+		disparity.resize(kpts.size());
+
+		std::vector<unsigned int> sad32(buf_size);
+		std::vector<unsigned short> sad16_scratch(buf_size);
+		std::vector<unsigned short> subpixel_scratch(7 * 8);
+
+		for (size_t idx = 0; idx < kpts.size(); idx++)
+		{
+			const int mrow = static_cast<int>(kpts[idx].pt.y);
+			const int i_feat = static_cast<int>(kpts[idx].pt.x);
+
+			int ndisp = (i_feat - wsh) >> 4;
+			int drange = ndisp << 4;
+			if (drange > dmax)
+			{
+				ndisp = dmax >> 4;
+				drange = dmax;
+			}
+			if (drange < 0)
+				drange = 0;
+
+			const int i_start = i_feat - drange + 1;
+			const int i_end = i_feat;
+
+			std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
+			if (drange > 0)
+			{
+				SparseStereoBM::computeSADvector_AVX2(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
+
+				int sad_min0, sad_min1, idx0, idx1;
+				findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &idx0, &idx1);
+
+				float dispval = static_cast<float>(drange - idx0 - 1);
+				float delta_rel = FLT_MAX;
+				if ((idx1 > -1) && (sad_min0 != 0))
+					delta_rel = static_cast<float>(sad_min1 - sad_min0) / sad_min0;
+
+				bool cons_check_passed = true;
+				if (delta_rel < UNIQUENESS_RATIO)
+				{
+					const int i_feat_rev = i_start + idx0;
+					int sad_min0_rev;
+
+					std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
+					SparseStereoBM::computeSADvector_AVX2(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
+
+					findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
+					cons_check_passed = (idx0 == (drange - 1));
+				}
+
+				if (cons_check_passed)
+				{
+					if (subpixel_resolution)
+						SparseStereoBM::computeSubpixelDisparity_AVX2(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
+					disparity[idx] = static_cast<float>(-dispval);
+				}
+				else
+					disparity[idx] = static_cast<float>(FLT_MAX);
+			}
+			else
+				disparity[idx] = static_cast<float>(FLT_MAX);
+		}
 	}
 
 	void SparseStereoBM::prefilterXSobel_AVX2(const cv::Mat& src, cv::Mat& dst, int ftzero)
 	{
 		prefilterXSobel(src, dst, ftzero);
+	}
+
+	void SparseStereoBM::sampleCorrelationSAD_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
+	{
+		sampleCorrelationSAD_SSE(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
 	}
 
 }

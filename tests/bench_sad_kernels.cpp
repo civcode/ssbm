@@ -159,7 +159,7 @@ int main(int argc, char** argv)
 				continue;
 			memset(a32.data(), 0, k.drange * sizeof(unsigned int));
 			memset(b32.data(), 0, k.drange * sizeof(unsigned int));
-			SparseStereoBM::computeSADvector(left, right, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a32.data(), a16.data());
+			SparseStereoBM::computeSADvector_SSE(left, right, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a32.data(), a16.data());
 			SparseStereoBM::computeSADvector_AVX2(left, right, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, b32.data(), b16.data());
 			if (std::memcmp(a32.data(), b32.data(), k.drange * sizeof(unsigned int)) != 0)
 			{
@@ -176,7 +176,7 @@ int main(int argc, char** argv)
 				if (k.drange == 0)
 					continue;
 				memset(a32.data(), 0, k.drange * sizeof(unsigned int));
-				SparseStereoBM::computeSADvector(left, right, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a32.data(), a16.data());
+				SparseStereoBM::computeSADvector_SSE(left, right, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a32.data(), a16.data());
 				sink ^= a32[0];
 			}
 		});

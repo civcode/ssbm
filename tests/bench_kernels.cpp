@@ -79,13 +79,13 @@ static void bench_sad(const cv::Mat& l, const cv::Mat& r)
 		std::vector<unsigned short>  s16a(drange), s16b(drange);
 
 		// correctness first
-		SparseStereoBM::computeSADvector(l, r, mrow, i_start, i_end, i_end, sad_ws, s32a.data(), s16a.data());
+		SparseStereoBM::computeSADvector_SSE(l, r, mrow, i_start, i_end, i_end, sad_ws, s32a.data(), s16a.data());
 		SparseStereoBM::computeSADvector_AVX2(l, r, mrow, i_start, i_end, i_end, sad_ws, s32b.data(), s16b.data());
 		const bool ok = std::memcmp(s32a.data(), s32b.data(), drange * sizeof(unsigned int)) == 0 &&
 			std::memcmp(s16a.data(), s16b.data(), drange * sizeof(unsigned short)) == 0;
 
 		Stats sa = time_fn(2000, [&] {
-			SparseStereoBM::computeSADvector(l, r, mrow, i_start, i_end, i_end, sad_ws, s32a.data(), s16a.data());
+			SparseStereoBM::computeSADvector_SSE(l, r, mrow, i_start, i_end, i_end, sad_ws, s32a.data(), s16a.data());
 		});
 		Stats sb = time_fn(2000, [&] {
 			SparseStereoBM::computeSADvector_AVX2(l, r, mrow, i_start, i_end, i_end, sad_ws, s32b.data(), s16b.data());
@@ -112,12 +112,12 @@ static void bench_subpixel(const cv::Mat& l, const cv::Mat& r)
 		float da = 0, db = 0;
 		std::vector<unsigned short> sa(7 * 8, 0), sb(7 * 8, 0);
 
-		SparseStereoBM::computeSubpixelDisparity(l, r, mrow, i_feat, ipl_ws, sad_min0, da, sa.data());
+		SparseStereoBM::computeSubpixelDisparity_SSE(l, r, mrow, i_feat, ipl_ws, sad_min0, da, sa.data());
 		SparseStereoBM::computeSubpixelDisparity_AVX2(l, r, mrow, i_feat, ipl_ws, sad_min0, db, sb.data());
 		const bool ok = da == db && std::memcmp(sa.data(), sb.data(), 7 * 8 * sizeof(unsigned short)) == 0;
 
 		Stats sa_t = time_fn(2000, [&] {
-			SparseStereoBM::computeSubpixelDisparity(l, r, mrow, i_feat, ipl_ws, sad_min0, da, sa.data());
+			SparseStereoBM::computeSubpixelDisparity_SSE(l, r, mrow, i_feat, ipl_ws, sad_min0, da, sa.data());
 		});
 		Stats sb_t = time_fn(2000, [&] {
 			SparseStereoBM::computeSubpixelDisparity_AVX2(l, r, mrow, i_feat, ipl_ws, sad_min0, db, sb.data());

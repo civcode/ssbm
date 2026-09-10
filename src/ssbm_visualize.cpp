@@ -215,7 +215,7 @@ void runSAD(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow,
         computeSADvector_scalar(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32);
         break;
     case Kernel::Sse:
-        SparseStereoBM::computeSADvector(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+        SparseStereoBM::computeSADvector_SSE(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
         break;
     case Kernel::Avx2:
         SparseStereoBM::computeSADvector_AVX2(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
@@ -236,7 +236,7 @@ void runSubpixel(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow,
         computeSubpixelDisparity_scalar(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
         break;
     case Kernel::Sse:
-        SparseStereoBM::computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+        SparseStereoBM::computeSubpixelDisparity_SSE(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
         break;
     case Kernel::Avx2:
         SparseStereoBM::computeSubpixelDisparity_AVX2(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);

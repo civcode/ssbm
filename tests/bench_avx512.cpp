@@ -204,7 +204,7 @@ static void bench_sad(int iters, int sadws, int W, int H,
 			if (k.drange == 0)
 				continue;
 			memset(ref.data(), 0, k.drange * sizeof(unsigned int));
-			SparseStereoBM::computeSADvector(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, ref.data(), ref16.data());
+			SparseStereoBM::computeSADvector_SSE(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, ref.data(), ref16.data());
 			unsigned int* a2 = s32.data(); unsigned short* b2 = s16.data();
 			memset(a2, 0, k.drange * sizeof(unsigned int));
 			SparseStereoBM::computeSADvector_AVX2(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a2, b2);
@@ -227,7 +227,7 @@ static void bench_sad(int iters, int sadws, int W, int H,
 				if (k.drange == 0)
 					continue;
 				memset(s32.data(), 0, k.drange * sizeof(unsigned int));
-				SparseStereoBM::computeSADvector(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, s32.data(), s16.data());
+				SparseStereoBM::computeSADvector_SSE(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, s32.data(), s16.data());
 			}
 		});
 		Stats sb = time_fn(iters, [&] {
@@ -296,7 +296,7 @@ static void bench_subpixel(int iters, int sadws,
 		if (drange > 0)
 		{
 			memset(s32.data(), 0, drange * sizeof(unsigned int));
-			SparseStereoBM::computeSADvector(l, r, (int)kpts[i].pt.y, i_start, x, x, sadws, s32.data(), s16.data());
+			SparseStereoBM::computeSADvector_SSE(l, r, (int)kpts[i].pt.y, i_start, x, x, sadws, s32.data(), s16.data());
 			int sad_min0, sad_min1, idx0, idx1;
 			SparseStereoBM::findLocalMinima<unsigned int>(s32.data(), drange, &sad_min0, &sad_min1, &idx0, &idx1);
 			dv0[i] = static_cast<float>(drange - idx0 - 1);
@@ -316,7 +316,7 @@ static void bench_subpixel(int iters, int sadws,
 	bool ok = true;
 	for (size_t i = 0; i < kpts.size(); i++)
 	{
-		SparseStereoBM::computeSubpixelDisparity(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, dref[i] = dv0[i], sref.data());
+		SparseStereoBM::computeSubpixelDisparity_SSE(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, dref[i] = dv0[i], sref.data());
 		SparseStereoBM::computeSubpixelDisparity_AVX2(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, da[i] = dv0[i], sa.data());
 		subpx_fn(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, db[i] = dv0[i], sb.data());
 		if (dref[i] != da[i] || dref[i] != db[i] ||
@@ -330,7 +330,7 @@ static void bench_subpixel(int iters, int sadws,
 		for (size_t i = 0; i < kpts.size(); i++)
 		{
 			float dv = dv0[i];
-			SparseStereoBM::computeSubpixelDisparity(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, dv, sub.data());
+			SparseStereoBM::computeSubpixelDisparity_SSE(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, dv, sub.data());
 			sink ^= (unsigned)(dv * 1e3f);
 		}
 	});
