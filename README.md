@@ -38,7 +38,11 @@ ssbm-final/
 │   └── SparseStereoBM.h      # public header (namespace mycv)
 ├── src/
 │   ├── SparseStereoBM.cpp        # SSE kernels + matching logic
-│   └── SparseStereoBM_AVX2.cpp   # AVX2 kernels (compiled with -mavx2)
+│   ├── SparseStereoBM_AVX2.cpp   # AVX2 kernels (compiled with -mavx2)
+│   ├── SparseStereoBM_AVX512.cpp # AVX-512 kernels (compiled with -mavx512*)
+│   └── ssbm_visualize.cpp        # stereo-visualization tool (see below)
+├── sample.jpg                    # demo image (OpenCV test photo, 512x512)
+├── sample.png                    # alternative synthetic demo image
 └── tests/
     ├── test.cpp              # deterministic synthetic stereo pair, 271 keypoints
     ├── edge.cpp              # negative-drange edge case
@@ -165,6 +169,45 @@ with disparity range: ~1.0x at `drange=32` up to ~1.7x at `drange=240`),
 prefilter **~1.42x**; end-to-end `bench_pipeline` ~0.23 ms sequential vs
 ~0.04 ms with TBB on the 320x240/271-point scene (~6x from parallelism;
 AVX2's share is larger at bigger disparity ranges / image sizes).
+
+## Visualization tool (ssbm_visualize)
+
+`src/ssbm_visualize.cpp` is a self-contained demo of the whole pipeline:
+
+1. loads an image and creates the **right stereo view** by horizontally
+   shifting it with `cv::warpAffine` (bilinear, so **any sub-pixel shift**
+   works, e.g. 8.25 px — content moves left, as for a right camera, and the
+   exposed right edge becomes a black band);
+2. applies the **Sobel filter** — `cv::Sobel` magnitude (saved to
+   `ssbm_sobel.png`) plus the SSBM X-prefilter `prefilterXSobel` (threshold
+   31) when prefilter mode is on;
+3. detects **Harris corners** (`cv::cornerHarris`, k=0.04, 10% of max);
+4. computes disparities with the **sample-correlation (SAD) matcher**, both
+   through the public `sampleCorrelationSAD_SSE` / `sampleCorrelationSAD_AVX512`
+   entry points and with each kernel forced (sequential / SSE / AVX2 /
+   AVX-512), then **compares the four implementations** (time, valid count,
+   max absolute disparity difference vs the sequential reference — they are
+   bit-exact);
+5. draws the **stereo pair as one image** (left = input, right = shifted view)
+   with a green match line from every left keypoint to its SSBM match in the
+   right view (red keypoint circle, cyan match circle, red X on failed
+   consistency checks) plus a legend and the results table, saved to
+   `ssbm_visualization.png`.
+
+```sh
+./build_seq/ssbm_visualize                 # defaults: sample.jpg 8.25 ...
+./build_seq/ssbm_visualize sample.jpg 8.25 out.png
+./build_seq/ssbm_visualize sample.jpg 8.00 out.png        # integer shift
+./build_seq/ssbm_visualize my.jpg 12.50 out.png 0 0       # subpixel off, prefilter off
+./build_seq/ssbm_visualize my.jpg 12.50 out.png 0 1 48 15 1   # nDisparities 48, sadws 15, show window
+```
+
+Arguments: `[image] [shift] [out] [subpixel] [prefilter] [nDisparities] [sadws] [show]`
+(defaults: `sample.jpg 8.25 ssbm_visualization.png 1 1 32 15 0`). The shift is
+in pixels and may be fractional (0.25/0.5/0.75 px steps). On the shipped
+`sample.jpg` (512x512) with an 8.25 px shift, all 394 Harris keypoints match
+validly, all four SIMD variants agree bit-exact, and the mean disparity is
+~8 px as expected.
 
 ## Known pre-existing issues (behavior preserved on purpose)
 

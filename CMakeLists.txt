@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
 
+# compile database for mcp-cpp / clangd
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 # --- options ------------------------------------------------------------------
 # Build the TBB parallel path (defines HAVE_TBB). Without it, the sequential
 # path in SparseStereoBM.cpp is used.
@@ -93,6 +96,14 @@ else()
             PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl;-mavx2")
     endif()
 endif()
+
+# --- tools ------------------------------------------------------------------------
+# ssbm_visualize: visualizes the SSBM pipeline on a synthetic stereo pair
+# (input image + sub-pixel-shifted copy): Sobel prefilter, Harris corners,
+# sample correlation with sequential / SSE / AVX2 / AVX-512 kernels compared,
+# stereo pair drawn with match lines. See the source file header for usage.
+add_executable(ssbm_visualize src/ssbm_visualize.cpp)
+target_link_libraries(ssbm_visualize PRIVATE SparseStereoBM)
 
 # --- tests -----------------------------------------------------------------------
 # test_sparse_stereo: deterministic synthetic stereo pair (271 keypoints,

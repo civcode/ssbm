@@ -45,6 +45,30 @@
 using namespace mycv;
 using Clock = std::chrono::steady_clock;
 
+// Runtime selection for the "AVX512" column: on AVX-512 CPUs these are the
+// real AVX-512 entry points; otherwise they forward to the AVX2
+// implementations (or the SSE implementations on CPUs without AVX2) -
+// exactly what a USE_AVX512=OFF library does. Calling the _AVX512 kernels
+// directly on a CPU without AVX-512 is a SIGILL, so this forwarding also
+// keeps the benchmark runnable on such hardware. The bit-exact checks stay
+// valid (the fallbacks are bit-identical); the AVX512 timings on a
+// non-AVX-512 CPU are forwarded-implementation timings, not AVX-512 timings.
+using SadFn   = void (*)(const cv::Mat&, const cv::Mat&, int, int, int, int, int, unsigned int*, unsigned short*);
+using SubpxFn = void (*)(const cv::Mat&, const cv::Mat&, int, int, int, const unsigned int, float&, unsigned short*);
+using PrefFn  = void (*)(const cv::Mat&, cv::Mat&, int);
+static const SadFn sad_fn =
+    cpuHasAVX512() ? &SparseStereoBM::computeSADvector_AVX512
+                   : cpuHasAVX2() ? &SparseStereoBM::computeSADvector_AVX2
+                                  : &SparseStereoBM::computeSADvector;
+static const SubpxFn subpx_fn =
+    cpuHasAVX512() ? &SparseStereoBM::computeSubpixelDisparity_AVX512
+                   : cpuHasAVX2() ? &SparseStereoBM::computeSubpixelDisparity_AVX2
+                                  : &SparseStereoBM::computeSubpixelDisparity;
+static const PrefFn pref_fn =
+    cpuHasAVX512() ? &SparseStereoBM::prefilterXSobel_AVX512
+                   : cpuHasAVX2() ? &SparseStereoBM::prefilterXSobel_AVX2
+                                  : &SparseStereoBM::prefilterXSobel;
+
 // deterministic LCG (identical to tests/bench_sad.cpp)
 struct Rng
 {
@@ -170,7 +194,7 @@ static void bench_sad(int iters, int sadws, int W, int H,
 			SparseStereoBM::computeSADvector_AVX2(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a2, b2);
 			unsigned int* a5 = s32.data(); unsigned short* b5 = s16.data();
 			memset(a5, 0, k.drange * sizeof(unsigned int));
-			SparseStereoBM::computeSADvector_AVX512(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a5, b5);
+			sad_fn(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a5, b5);
 			if (std::memcmp(ref.data(), a2, k.drange * sizeof(unsigned int)) != 0 ||
 			    std::memcmp(ref.data(), a5, k.drange * sizeof(unsigned int)) != 0)
 			{ ok = false; break; }
@@ -205,7 +229,7 @@ static void bench_sad(int iters, int sadws, int W, int H,
 				if (k.drange == 0)
 					continue;
 				memset(s32.data(), 0, k.drange * sizeof(unsigned int));
-				SparseStereoBM::computeSADvector_AVX512(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, s32.data(), s16.data());
+				sad_fn(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, s32.data(), s16.data());
 			}
 		});
 
@@ -278,7 +302,7 @@ static void bench_subpixel(int iters, int sadws,
 	{
 		SparseStereoBM::computeSubpixelDisparity(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, dref[i] = dv0[i], sref.data());
 		SparseStereoBM::computeSubpixelDisparity_AVX2(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, da[i] = dv0[i], sa.data());
-		SparseStereoBM::computeSubpixelDisparity_AVX512(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, db[i] = dv0[i], sb.data());
+		subpx_fn(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, db[i] = dv0[i], sb.data());
 		if (dref[i] != da[i] || dref[i] != db[i] ||
 		    std::memcmp(sref.data(), sa.data(), 7 * 8 * sizeof(unsigned short)) != 0 ||
 		    std::memcmp(sref.data(), sb.data(), 7 * 8 * sizeof(unsigned short)) != 0)
@@ -306,7 +330,7 @@ static void bench_subpixel(int iters, int sadws,
 		for (size_t i = 0; i < kpts.size(); i++)
 		{
 			float dv = dv0[i];
-			SparseStereoBM::computeSubpixelDisparity_AVX512(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, dv, sub.data());
+			subpx_fn(l, r, (int)kpts[i].pt.y, (int)kpts[i].pt.x, ipl_ws, 1000u, dv, sub.data());
 			sink ^= (unsigned)(dv * 1e3f);
 		}
 	});
@@ -327,7 +351,7 @@ static void bench_prefilter(int iters, const cv::Mat& src)
 	cv::Mat da, db, dc;
 	SparseStereoBM::prefilterXSobel(src, da, ftzero);
 	SparseStereoBM::prefilterXSobel_AVX2(src, db, ftzero);
-	SparseStereoBM::prefilterXSobel_AVX512(src, dc, ftzero);
+	pref_fn(src, dc, ftzero);
 	const bool ok = da.size() == db.size() && da.size() == dc.size() &&
 		std::memcmp(da.data, db.data, da.total() * da.elemSize()) == 0 &&
 		std::memcmp(da.data, dc.data, da.total() * da.elemSize()) == 0;
@@ -336,7 +360,7 @@ static void bench_prefilter(int iters, const cv::Mat& src)
 	// is a no-op after the first call (we time the filter, not the alloc).
 	Stats sa = time_fn(iters, [&] { SparseStereoBM::prefilterXSobel(src, da, ftzero); });
 	Stats sb = time_fn(iters, [&] { SparseStereoBM::prefilterXSobel_AVX2(src, db, ftzero); });
-	Stats sc = time_fn(iters, [&] { SparseStereoBM::prefilterXSobel_AVX512(src, dc, ftzero); });
+	Stats sc = time_fn(iters, [&] { pref_fn(src, dc, ftzero); });
 
 	printf("== prefilterXSobel  (%dx%d, ftzero=%d) ==\n", src.cols, src.rows, ftzero);
 	printf("  %-44s SSE %9.3f ms   AVX2 %9.3f ms   AVX512 %9.3f ms   speedup512 %6.2fx   match %s%s\n",
@@ -420,6 +444,10 @@ int main(int argc, char** argv)
 #endif
 	       , iters);
 	printf("\n");
+
+	if (!cpuHasAVX512())
+		printf("note: no AVX-512 on this CPU -> the AVX512 column forwards to the AVX2 (or SSE)\n"
+		       "      implementations; bit-exactness checks stay valid, timings are not AVX-512 timings.\n\n");
 
 	std::vector<KP> kp(npts);
 	double worst_sad_ms = 0, best_sp512 = 0, worst_sp512 = 1e9;

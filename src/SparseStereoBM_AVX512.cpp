@@ -322,9 +322,22 @@ namespace mycv
 				}
 
 				// The min search below reads slot i at sad16[8*i]; scatter
-				// the packed slot lanes into that strided layout.
-				for(int i=0; i<7; i++)
-					sad16[8*i] = (unsigned short)_mm_extract_epi16(slots, i);
+				// the packed slot lanes into that strided layout. The selector of
+				// _mm_extract_epi16 must be a constant (the loop form only
+				// compiled at -O3, where loop unrolling made it one).
+				{
+					const unsigned short lane[7] = {
+						(unsigned short)_mm_extract_epi16(slots, 0),
+						(unsigned short)_mm_extract_epi16(slots, 1),
+						(unsigned short)_mm_extract_epi16(slots, 2),
+						(unsigned short)_mm_extract_epi16(slots, 3),
+						(unsigned short)_mm_extract_epi16(slots, 4),
+						(unsigned short)_mm_extract_epi16(slots, 5),
+						(unsigned short)_mm_extract_epi16(slots, 6),
+					};
+					for(int i=0; i<7; i++)
+						sad16[8*i] = lane[i];
+				}
 			}
 			else
 			{
@@ -569,12 +582,20 @@ namespace mycv
 	// Same per-keypoint flow as sampleCorrelationSAD_SSE() (drange
 	// derivation, SAD vector, local minima, left-right consistency check,
 	// optional subpixel refinement) with the AVX-512 kernels substituted
-	// for the SSE/AVX2 ones. Intended as the entry point for builds on
-	// AVX-512 hardware; on CPUs without AVX-512 the library dispatches to
-	// sampleCorrelationSAD_SSE() instead.
+	// for the SSE/AVX2 ones. This is a PUBLIC entry point: unlike the
+	// internal dispatch in SparseStereoBM.cpp, a direct caller is never
+	// guarded by the library, so the entry itself checks cpuHasAVX512()
+	// and forwards to sampleCorrelationSAD_SSE() on CPUs without AVX-512
+	// (same behaviour as the #else fallback for USE_AVX512=OFF builds).
 	//
 	void SparseStereoBM::sampleCorrelationSAD_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
 	{
+		if (!cpuHasAVX512())
+		{
+			sampleCorrelationSAD_SSE(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
+			return;
+		}
+
 		int ndisp;
 		int mrow;
 		int h_shift;
