@@ -111,115 +111,356 @@ namespace mycv
 	// wrap behavior), so the result and the memory behavior are identical
 	// to the SSE kernel.
 	//
+	// void SparseStereoBM::computeSADvector_AVX512(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
+	// {
+	// 	/* start forward path of stereo matching */
+	// 	int wsh = sad_ws/2;
+	// 	int nloops;
+	// 	int drange = abs(i_end-i_start)+1;
+	// 	int h_shift = abs(i_feat-i_start);
+
+	// 	// Scratch buffer for the 64 u8 diffs of one main-loop iteration.
+	// 	// The two 256-bit widen loads below must be direct memory loads:
+	// 	// on GCC 13 a _mm512_cvtepu8_epi16 fed from a register-built
+	// 	// 256-bit value (cast/extract of a ZMM) is miscompiled.
+	// 	alignas(64) uchar diff_buf[64];
+
+	// 	int max_sad = sad_ws*sad_ws*255;
+	// 	/*large sad window size can cause overflow in sad[ushort]*/
+	// 	bool overflow_possible = false;
+	// 	if(max_sad>USHRT_MAX) overflow_possible = true;
+
+	// 	bool coppied_sad16 = false;
+
+	// 	memset(sad16, 0, drange*sizeof(ushort));
+
+	// 	nloops=0;
+	// 	for(int m=mrow-wsh; m<=mrow+wsh; m++)	//rows
+	// 	{
+	// 		const uchar* ptr_ref = img_ref.ptr<uchar>(m);
+	// 		const uchar* ptr_feat = img_feat.ptr<uchar>(m);
+
+	// 		for(int n=i_start-wsh; n<=i_start+wsh; n++)	//cols
+	// 		{
+	// 			const __m512i v_feat = _mm512_set1_epi8((char)(*(ptr_feat+n+h_shift)));
+
+	// 			// 64 disparity values per iteration: full 512-bit path
+	// 			for(int d=0; d+64<=drange; d+=64)
+	// 			{
+	// 				const __m512i v_ref = _mm512_loadu_si512((const void*)(ptr_ref+n+d));
+	// 				const __m512i diff  = _mm512_adds_epu8(_mm512_subs_epu8(v_ref,v_feat),
+	// 				                                      _mm512_subs_epu8(v_feat,v_ref));
+	// 				_mm512_storeu_si512(diff_buf, diff);
+
+	// 				// Widen the 64 u8 diffs to 64 zero-padded u16 lanes,
+	// 				// kept as two 32-lane halves. Each cvtepu8_epi16 is fed
+	// 				// by a direct 32-byte memory load of the scratch buffer
+	// 				// (NOTE: the upper 32 u16 lanes of each 512-bit result
+	// 				// are UNDEFINED, not zeroed - never rely on them):
+	// 				//   lo_w: diff bytes 0..31  -> u16 lanes 0..31 (d..d+31)
+	// 				//   hi_w: diff bytes 32..63 -> u16 lanes 0..31 (d+32..d+63)
+	// 				const __m512i lo_w = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)diff_buf));
+	// 				const __m512i hi_w = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(diff_buf + 32)));
+
+	// 				// Accumulate each half into its own 32 u16 lanes of
+	// 				// sad16. Each 64-byte load defines exactly lanes 0..31
+	// 				// (the upper half of a 512-bit load is zero), so only the
+	// 				// defined low halves of lo_w/hi_w are ever read, and each
+	// 				// 64-byte store writes back exactly those 32 u16 lanes.
+	// 				_mm512_storeu_si512((void*)(sad16 + d),
+	// 					_mm512_add_epi16(_mm512_loadu_si512((const void*)(sad16 + d)), lo_w));
+	// 				_mm512_storeu_si512((void*)(sad16 + d + 32),
+	// 					_mm512_add_epi16(_mm512_loadu_si512((const void*)(sad16 + d + 32)), hi_w));
+	// 			}
+
+	// 			// final 16-wide chunks for the <64 remainder (exact 128-bit
+	// 			// code of the SSE version; at most 63 bytes)
+	// 			const __m128i v_feat128 = _mm_set1_epi8((char)(*(ptr_feat+n+h_shift)));
+	// 			const __m128i z128 = _mm_setzero_si128();
+	// 			for(int d=(drange & ~63); d<drange; d+=16)
+	// 			{
+	// 				const __m128i v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref+n+d));
+	// 				const __m128i diff = _mm_adds_epu8(_mm_subs_epu8(v_ref,v_feat128),_mm_subs_epu8(v_feat128,v_ref));
+
+	// 				__m128i sad_l = _mm_loadu_si128((const __m128i*)(sad16 + d));
+	// 				__m128i sad_h = _mm_loadu_si128((const __m128i*)(sad16 + d + 8));
+
+	// 				sad_l = _mm_add_epi16(sad_l, _mm_unpacklo_epi8(diff,z128));
+	// 				sad_h = _mm_add_epi16(sad_h, _mm_unpackhi_epi8(diff,z128));
+
+	// 				_mm_storeu_si128((__m128i*)(sad16 + d), sad_l);
+	// 				_mm_storeu_si128((__m128i*)(sad16 + d + 8), sad_h);
+	// 			}
+
+	// 			nloops++;
+	// 		}
+
+	// 		if(overflow_possible && ((nloops+sad_ws)*255>USHRT_MAX))
+	// 		{
+	// 			for(int i=0; i<drange; i++)
+	// 				sad32[i] += (unsigned int)sad16[i];
+	// 			memset(sad16, 0, drange*sizeof(ushort));
+	// 			nloops = 0;
+	// 			coppied_sad16 = true;
+	// 		}
+	// 	}
+
+	// 	if(!overflow_possible || !coppied_sad16)
+	// 	{
+	// 		for(int i=0; i<drange; i++)
+	// 		{
+	// 			sad32[i] = static_cast<unsigned int>(sad16[i]);
+	// 		}
+	// 	}
+	// 	else
+	// 	{/* the residual rows accumulated after the last flush are still in sad16;
+	// 	 * they must be added to the flushed partial sums in sad32 (sad32 was
+	// 	 * zeroed by the caller before the call) */
+	// 		for(int i=0; i<drange; i++)
+	// 		{
+	// 			sad32[i] += static_cast<unsigned int>(sad16[i]);
+	// 		}
+	// 	}
+	// }
+
+
+	static inline __m128i sad_absdiff_u8_128(const __m128i a, const __m128i b)
+	{
+		return _mm_sub_epi8(_mm_max_epu8(a, b), _mm_min_epu8(a, b));
+	}
+
+	static inline void sad_flush64_AVX512(unsigned int* dst, const __m512i acc_a, const __m512i acc_b, const __m512i tail0, const __m512i tail1, const __m512i tail2, const __m512i tail3, const bool add)
+	{
+		/*
+		* VDBPSADBW layout for acc_a:
+		*
+		*   lane 0 : disparities  0..7
+		*   lane 1 : disparities 16..23
+		*   lane 2 : disparities 32..39
+		*   lane 3 : disparities 48..55
+		*
+		* acc_b is generated from reference + 8:
+		*
+		*   lane 0 : disparities  8..15
+		*   lane 1 : disparities 24..31
+		*   lane 2 : disparities 40..47
+		*   lane 3 : disparities 56..63
+		*
+		* Reassemble them into four contiguous groups of 16.
+		*/
+
+		const __m512i idx0 = _mm512_setr_epi64(0, 1, 8, 9, 0, 1, 8, 9);
+		const __m512i idx1 = _mm512_setr_epi64(2, 3, 10, 11, 2, 3, 10, 11);
+		const __m512i idx2 = _mm512_setr_epi64(4, 5, 12, 13, 4, 5, 12, 13);
+		const __m512i idx3 = _mm512_setr_epi64(6, 7, 14, 15, 6, 7, 14, 15);
+
+		const __m512i p0 = _mm512_permutex2var_epi64(acc_a, idx0, acc_b);
+		const __m512i p1 = _mm512_permutex2var_epi64(acc_a, idx1, acc_b);
+		const __m512i p2 = _mm512_permutex2var_epi64(acc_a, idx2, acc_b);
+		const __m512i p3 = _mm512_permutex2var_epi64(acc_a, idx3, acc_b);
+
+		__m512i s0 = _mm512_add_epi32(_mm512_cvtepu16_epi32(_mm512_castsi512_si256(p0)), tail0);
+		__m512i s1 = _mm512_add_epi32(_mm512_cvtepu16_epi32(_mm512_castsi512_si256(p1)), tail1);
+		__m512i s2 = _mm512_add_epi32(_mm512_cvtepu16_epi32(_mm512_castsi512_si256(p2)), tail2);
+		__m512i s3 = _mm512_add_epi32(_mm512_cvtepu16_epi32(_mm512_castsi512_si256(p3)), tail3);
+
+		if(add)
+		{
+			s0 = _mm512_add_epi32(s0, _mm512_loadu_si512((const void*)(dst)));
+			s1 = _mm512_add_epi32(s1, _mm512_loadu_si512((const void*)(dst + 16)));
+			s2 = _mm512_add_epi32(s2, _mm512_loadu_si512((const void*)(dst + 32)));
+			s3 = _mm512_add_epi32(s3, _mm512_loadu_si512((const void*)(dst + 48)));
+		}
+
+		_mm512_storeu_si512((void*)(dst), s0);
+		_mm512_storeu_si512((void*)(dst + 16), s1);
+		_mm512_storeu_si512((void*)(dst + 32), s2);
+		_mm512_storeu_si512((void*)(dst + 48), s3);
+	}
+
 	void SparseStereoBM::computeSADvector_AVX512(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
-		/* start forward path of stereo matching */
-		int wsh = sad_ws/2;
-		int nloops;
-		int drange = abs(i_end-i_start)+1;
-		int h_shift = abs(i_feat-i_start);
+		(void)sad16;
 
-		// Scratch buffer for the 64 u8 diffs of one main-loop iteration.
-		// The two 256-bit widen loads below must be direct memory loads:
-		// on GCC 13 a _mm512_cvtepu8_epi16 fed from a register-built
-		// 256-bit value (cast/extract of a ZMM) is miscompiled.
-		alignas(64) uchar diff_buf[64];
+		const int wsh = sad_ws / 2;
+		const int drange = abs(i_end - i_start) + 1;
+		const int h_shift = abs(i_feat - i_start);
 
-		int max_sad = sad_ws*sad_ws*255;
-		/*large sad window size can cause overflow in sad[ushort]*/
-		bool overflow_possible = false;
-		if(max_sad>USHRT_MAX) overflow_possible = true;
+		CV_Assert((drange & 15) == 0);
+		CV_Assert(sad_ws > 0);
+		CV_Assert((sad_ws & 1) != 0);
+		CV_Assert(sad_ws <= 257);
 
-		bool coppied_sad16 = false;
+		const int m0 = mrow - wsh;
+		const int m1 = mrow + wsh;
+		const int ref_x0 = i_start - wsh;
+		const int feat_x0 = ref_x0 + h_shift;
 
-		memset(sad16, 0, drange*sizeof(ushort));
+		/*
+		* VDBPSADBW consumes four horizontal pixels at once.
+		*
+		* Because sad_ws is odd:
+		*
+		*   sad_ws % 4 == 1
+		* or
+		*   sad_ws % 4 == 3
+		*
+		* main_cols is handled four pixels at a time.
+		* The remaining 1 or 3 columns are accumulated directly
+		* into uint32 registers.
+		*/
+		const int main_cols = sad_ws & ~3;
 
-		nloops=0;
-		for(int m=mrow-wsh; m<=mrow+wsh; m++)	//rows
+		/*
+		* The VDBPSADBW accumulators are uint16.
+		*
+		* One row contributes at most:
+		*
+		*     main_cols * 255
+		*
+		* Keep the number of rows low enough that the uint16
+		* accumulators cannot wrap.
+		*/
+		const int rows_per_chunk = main_cols ? USHRT_MAX / (main_cols * 255) : sad_ws;
+
+		const uchar* feat_data = img_feat.data;
+		const uchar* ref_data = img_ref.data;
+		const size_t feat_step = img_feat.step[0];
+		const size_t ref_step = img_ref.step[0];
+
+		const __m512i zero512 = _mm512_setzero_si512();
+
+		int d = 0;
+
+		/*
+		* Main AVX-512 path: 64 disparities.
+		*/
+		for(; d + 64 <= drange; d += 64)
 		{
-			const uchar* ptr_ref = img_ref.ptr<uchar>(m);
-			const uchar* ptr_feat = img_feat.ptr<uchar>(m);
+			bool first_chunk = true;
 
-			for(int n=i_start-wsh; n<=i_start+wsh; n++)	//cols
+			for(int mb = m0; mb <= m1; mb += rows_per_chunk)
 			{
-				const __m512i v_feat = _mm512_set1_epi8((char)(*(ptr_feat+n+h_shift)));
+				int me = mb + rows_per_chunk - 1;
 
-				// 64 disparity values per iteration: full 512-bit path
-				for(int d=0; d+64<=drange; d+=64)
+				if(me > m1)
+					me = m1;
+
+				/*
+				* Four-byte SAD accumulators.
+				*
+				* acc_a:
+				*   0..7, 16..23, 32..39, 48..55
+				*
+				* acc_b:
+				*   8..15, 24..31, 40..47, 56..63
+				*/
+				__m512i acc_a = zero512;
+				__m512i acc_b = zero512;
+
+				/*
+				* Remaining 1 or 3 horizontal columns.
+				*
+				* These use uint32 accumulators directly, so there is
+				* no overflow consideration for the remainder.
+				*/
+				__m512i tail0 = zero512;
+				__m512i tail1 = zero512;
+				__m512i tail2 = zero512;
+				__m512i tail3 = zero512;
+
+				for(int m = mb; m <= me; ++m)
 				{
-					const __m512i v_ref = _mm512_loadu_si512((const void*)(ptr_ref+n+d));
-					const __m512i diff  = _mm512_adds_epu8(_mm512_subs_epu8(v_ref,v_feat),
-					                                      _mm512_subs_epu8(v_feat,v_ref));
-					_mm512_storeu_si512(diff_buf, diff);
+					const uchar* ptr_feat = feat_data + static_cast<size_t>(m) * feat_step + feat_x0;
+					const uchar* ptr_ref = ref_data + static_cast<size_t>(m) * ref_step + ref_x0 + d;
 
-					// Widen the 64 u8 diffs to 64 zero-padded u16 lanes,
-					// kept as two 32-lane halves. Each cvtepu8_epi16 is fed
-					// by a direct 32-byte memory load of the scratch buffer
-					// (NOTE: the upper 32 u16 lanes of each 512-bit result
-					// are UNDEFINED, not zeroed - never rely on them):
-					//   lo_w: diff bytes 0..31  -> u16 lanes 0..31 (d..d+31)
-					//   hi_w: diff bytes 32..63 -> u16 lanes 0..31 (d+32..d+63)
-					const __m512i lo_w = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)diff_buf));
-					const __m512i hi_w = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(diff_buf + 32)));
+					int n = 0;
 
-					// Accumulate each half into its own 32 u16 lanes of
-					// sad16. Each 64-byte load defines exactly lanes 0..31
-					// (the upper half of a 512-bit load is zero), so only the
-					// defined low halves of lo_w/hi_w are ever read, and each
-					// 64-byte store writes back exactly those 32 u16 lanes.
-					_mm512_storeu_si512((void*)(sad16 + d),
-						_mm512_add_epi16(_mm512_loadu_si512((const void*)(sad16 + d)), lo_w));
-					_mm512_storeu_si512((void*)(sad16 + d + 32),
-						_mm512_add_epi16(_mm512_loadu_si512((const void*)(sad16 + d + 32)), hi_w));
+					/*
+					* Four horizontal pixels at once.
+					*
+					* 0x94 makes VDBPSADBW construct the reference
+					* quadruplets required for consecutive sliding SADs.
+					*/
+					for(; n < main_cols; n += 4)
+					{
+						std::uint32_t feat4;
+						std::memcpy(&feat4, ptr_feat + n, sizeof(feat4));
+
+						const __m512i v_feat = _mm512_set1_epi32(static_cast<int>(feat4));
+						const __m512i v_ref0 = _mm512_loadu_si512((const void*)(ptr_ref + n));
+						const __m512i v_ref8 = _mm512_loadu_si512((const void*)(ptr_ref + n + 8));
+
+						acc_a = _mm512_add_epi16(acc_a, _mm512_dbsad_epu8(v_feat, v_ref0, 0x94));
+						acc_b = _mm512_add_epi16(acc_b, _mm512_dbsad_epu8(v_feat, v_ref8, 0x94));
+					}
+
+					/*
+					* Only 1 or 3 columns remain.
+					*
+					* Accumulate them directly as uint32 values.
+					*/
+					for(; n < sad_ws; ++n)
+					{
+						const __m128i v_feat = _mm_set1_epi8(static_cast<char>(ptr_feat[n]));
+
+						__m128i v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref + n));
+						__m128i diff = sad_absdiff_u8_128(v_ref, v_feat);
+						tail0 = _mm512_add_epi32(tail0, _mm512_cvtepu8_epi32(diff));
+
+						v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref + n + 16));
+						diff = sad_absdiff_u8_128(v_ref, v_feat);
+						tail1 = _mm512_add_epi32(tail1, _mm512_cvtepu8_epi32(diff));
+
+						v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref + n + 32));
+						diff = sad_absdiff_u8_128(v_ref, v_feat);
+						tail2 = _mm512_add_epi32(tail2, _mm512_cvtepu8_epi32(diff));
+
+						v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref + n + 48));
+						diff = sad_absdiff_u8_128(v_ref, v_feat);
+						tail3 = _mm512_add_epi32(tail3, _mm512_cvtepu8_epi32(diff));
+					}
 				}
 
-				// final 16-wide chunks for the <64 remainder (exact 128-bit
-				// code of the SSE version; at most 63 bytes)
-				const __m128i v_feat128 = _mm_set1_epi8((char)(*(ptr_feat+n+h_shift)));
-				const __m128i z128 = _mm_setzero_si128();
-				for(int d=(drange & ~63); d<drange; d+=16)
-				{
-					const __m128i v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref+n+d));
-					const __m128i diff = _mm_adds_epu8(_mm_subs_epu8(v_ref,v_feat128),_mm_subs_epu8(v_feat128,v_ref));
+				sad_flush64_AVX512(sad32 + d, acc_a, acc_b, tail0, tail1, tail2, tail3, !first_chunk);
 
-					__m128i sad_l = _mm_loadu_si128((const __m128i*)(sad16 + d));
-					__m128i sad_h = _mm_loadu_si128((const __m128i*)(sad16 + d + 8));
-
-					sad_l = _mm_add_epi16(sad_l, _mm_unpacklo_epi8(diff,z128));
-					sad_h = _mm_add_epi16(sad_h, _mm_unpackhi_epi8(diff,z128));
-
-					_mm_storeu_si128((__m128i*)(sad16 + d), sad_l);
-					_mm_storeu_si128((__m128i*)(sad16 + d + 8), sad_h);
-				}
-
-				nloops++;
-			}
-
-			if(overflow_possible && ((nloops+sad_ws)*255>USHRT_MAX))
-			{
-				for(int i=0; i<drange; i++)
-					sad32[i] += (unsigned int)sad16[i];
-				memset(sad16, 0, drange*sizeof(ushort));
-				nloops = 0;
-				coppied_sad16 = true;
+				first_chunk = false;
 			}
 		}
 
-		if(!overflow_possible || !coppied_sad16)
+		/*
+		* drange is a multiple of 16.
+		*
+		* Therefore after the 64-wide path we can only have:
+		*
+		*     0, 16, 32 or 48
+		*
+		* disparities remaining.
+		*
+		* This path keeps 16 uint32 accumulators in one ZMM register.
+		* Since it is only used for the final <64 disparities, optimizing
+		* it further has little effect when normal ranges are >=64.
+		*/
+		for(; d < drange; d += 16)
 		{
-			for(int i=0; i<drange; i++)
+			__m512i acc = zero512;
+
+			for(int m = m0; m <= m1; ++m)
 			{
-				sad32[i] = static_cast<unsigned int>(sad16[i]);
+				const uchar* ptr_feat = feat_data + static_cast<size_t>(m) * feat_step + feat_x0;
+				const uchar* ptr_ref = ref_data + static_cast<size_t>(m) * ref_step + ref_x0 + d;
+
+				for(int n = 0; n < sad_ws; ++n)
+				{
+					const __m128i v_feat = _mm_set1_epi8(static_cast<char>(ptr_feat[n]));
+					const __m128i v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref + n));
+					const __m128i diff = sad_absdiff_u8_128(v_ref, v_feat);
+
+					acc = _mm512_add_epi32(acc, _mm512_cvtepu8_epi32(diff));
+				}
 			}
-		}
-		else
-		{/* the residual rows accumulated after the last flush are still in sad16;
-		 * they must be added to the flushed partial sums in sad32 (sad32 was
-		 * zeroed by the caller before the call) */
-			for(int i=0; i<drange; i++)
-			{
-				sad32[i] += static_cast<unsigned int>(sad16[i]);
-			}
+
+			_mm512_storeu_si512((void*)(sad32 + d), acc);
 		}
 	}
 
@@ -294,8 +535,19 @@ namespace mycv
 					const uchar* ptr_l = img_l.ptr<uchar>(m);
 					const uchar* ptr_r = img_r.ptr<uchar>(m);
 					const int r_off = i_start - static_cast<int>(dispval);
+					/* ipl_ws is a multiple of 8: for ipl_ws = 24 the 32-byte chunk holds
+					 * 8 columns beyond the window. Mask those lanes so they contribute
+					 * exactly zero (bit-exact with the scalar reference; also avoids
+					 * reading past the row end near the right image border). */
+					// 256-bit integer comparisons need AVX-512VL, so build the
+					// mask from two 128-bit comparisons (SSE4.1) and join them.
+					static const __m128i lane_idx_lo = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
+					static const __m128i lane_idx_hi = _mm_set_epi8(31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16);
+					const __m128i cmask_lo = _mm_cmplt_epi8(lane_idx_lo, _mm_set1_epi8((char)ipl_ws));
+					const __m128i cmask_hi = _mm_cmplt_epi8(lane_idx_hi, _mm_set1_epi8((char)ipl_ws));
+					const __m256i cmask256 = _mm256_inserti128_si256(_mm256_castsi128_si256(cmask_lo), cmask_hi, 1);
 
-					const __m256i v_l = _mm256_loadu_si256((const __m256i*)(ptr_l + i_start));
+					const __m256i v_l = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_l + i_start)), cmask256);
 
 					for(int n=-1; n<2; n++)	//left-right-middle
 					{
@@ -303,12 +555,12 @@ namespace mycv
 						{/* no interpolation; take right image values directly.
 						 * The SSE version reads this slot at i_start - dispval + d
 						 * (no n offset) - the same 32 bytes as v2 below. */
-							const __m256i ipl = _mm256_loadu_si256((const __m256i*)(ptr_r + r_off));
+							const __m256i ipl = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_r + r_off)), cmask256);
 							slot_add(_mm256_sad_epu8(v_l, ipl), 6);
 						}else
 						{/* interpolate values */
-							const __m256i v1 = _mm256_loadu_si256((const __m256i*)(ptr_r + r_off + n));
-							const __m256i v2 = _mm256_loadu_si256((const __m256i*)(ptr_r + r_off + n + 1));
+							const __m256i v1 = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_r + r_off + n)), cmask256);
+							const __m256i v2 = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_r + r_off + n + 1)), cmask256);
 
 							const __m256i ipl   = _mm256_avg_epu8(v1, v2);
 							const __m256i iplvl = _mm256_avg_epu8(v1, ipl);
@@ -343,6 +595,7 @@ namespace mycv
 			{
 				// Window of 8 or 16 columns: exact 128-bit code of the SSE version.
 				__m128i z = _mm_setzero_si128();
+				const __m128i lane_idx = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
 				for(int m=mrow-wsh+1; m<=mrow+wsh; m++)		//rows
 				{
 					const uchar* ptr_l = img_l.ptr<uchar>(m);
@@ -350,7 +603,13 @@ namespace mycv
 
 					for(int d=0; d<ipl_ws; d+=16)	//cols
 					{
-						__m128i v_l = _mm_loadu_si128((__m128i*)(ptr_l+i_start+d));
+						/* Partial-chunk mask: lanes beyond the window (ipl_ws = 8 or 24)
+						 * must contribute exactly zero (bit-exact with the scalar
+						 * reference; also avoids reading past the row end near the
+						 * right image border). */
+						const int valid = std::min(16, ipl_ws - d);
+						const __m128i cmask = _mm_cmplt_epi8(lane_idx, _mm_set1_epi8((char)valid));
+						__m128i v_l = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_l+i_start+d)), cmask);
 
 						for(int n=-1; n<2; n++)
 						{
@@ -358,7 +617,7 @@ namespace mycv
 							__m128i sad_epu8, sad_epu8l, sad_epu8r, sad_epu16, sad_epu16l, sad_epu16r;
 							if(n==1)
 							{
-								ipl_v = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d));
+								ipl_v = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d)), cmask);
 
 								sad_epu8   = _mm_sad_epu8(v_l,ipl_v);
 								sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
@@ -370,8 +629,8 @@ namespace mycv
 
 							}else
 							{
-								__m128i v1_r = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d));
-								__m128i v2_r = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1));
+								__m128i v1_r = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d)), cmask);
+								__m128i v2_r = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1)), cmask);
 
 								ipl_v  = _mm_avg_epu8(v1_r,v2_r);
 								ipl_vl = _mm_avg_epu8(v1_r,ipl_v);

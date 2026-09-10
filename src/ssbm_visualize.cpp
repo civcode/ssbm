@@ -603,7 +603,7 @@ int main(int argc, char** argv)
         auto runLibSse = [&](std::vector<float>& d) {
             sbm.sampleCorrelationSAD_SSE(left_match, right_match, kpts, d, sad_ws, subpixel);
         };
-        results.push_back(benchmarkImpl("lib sampleCorrelationSAD_SSE (dispatch)",
+        results.push_back(benchmarkImpl("lib sampleCorrelationSAD_SSE",
                                         left_match, right_match, kpts,
                                         sad_ws, subpixel, nDisparities, ref_disp, ROUNDS, runLibSse));
         /* The _AVX512 entry point now carries its own runtime guard (it

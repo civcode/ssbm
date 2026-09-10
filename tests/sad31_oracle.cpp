@@ -138,9 +138,12 @@ static void subpixelFull(const cv::Mat& l, const cv::Mat& r, const int mrow,
 		const int r_off = i_start - static_cast<int>(dispval);
 		for (int d = 0; d < ipl_ws; d += 16)
 		{
+			// Exactly ipl_ws columns (the last chunk can be partial when
+			// ipl_ws = 8 or 24) - bit-exact with the masked SIMD kernels.
+			const int valid = std::min(16, ipl_ws - d);
 			for (int n = -1; n < 2; n++)
 			{
-				for (int b = 0; b < 16; b++)
+				for (int b = 0; b < valid; b++)
 				{
 					const int a = pl[i_start + d + b];
 					const int o = r_off + (n == 1 ? 0 : n) + d + b;

@@ -228,86 +228,252 @@ namespace mycv
 	}
 #endif
 
+	// void SparseStereoBM::computeSADvector(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
+	// {
+	// 	/* start forward path of stereo matching */
+	// 	int wsh = sad_ws/2;
+	// 	int nloops;
+	// 	int drange = abs(i_end-i_start)+1;
+	// 	int h_shift = abs(i_feat-i_start); 
+	
+	// 	int max_sad = sad_ws*sad_ws*255; 
+	// 	/*large sad window size  can cause overflow in sad[ushort]*/
+	// 	bool overflow_possible = false;
+	// 	if(max_sad>USHRT_MAX) overflow_possible = true;
+
+	// 	bool coppied_sad16 = false;
+		
+	// 	/* sad16 is a caller-provided scratch buffer (>= drange elements), so no
+	// 	 * allocation is needed here anymore; it is zeroed before use */
+	// 	memset(sad16, 0, drange*sizeof(ushort));
+
+	// 	nloops=0;
+	// 	for(int m=mrow-wsh; m<=mrow+wsh; m++)	//rows
+	// 	{
+	// 		const uchar* ptr_ref = img_ref.ptr<uchar>(m); //points to start of current img row
+	// 		const uchar* ptr_feat = img_feat.ptr<uchar>(m);
+			
+	// 		for(int n=i_start-wsh; n<=i_start+wsh; n++)	//cols
+	// 		{
+	// 			__m128i v_feat = _mm_set1_epi8((char)(*(ptr_feat+n+h_shift)));
+	// 			__m128i z = _mm_setzero_si128();
+
+	// 			for(int d=0; d<drange; d+=16)
+	// 			{
+	// 				__m128i v_ref = _mm_loadu_si128((__m128i*)(ptr_ref+n+d));		
+	// 				__m128i diff = _mm_adds_epu8(_mm_subs_epu8(v_ref,v_feat),_mm_subs_epu8(v_feat,v_ref));
+					
+	// 				__m128i sad_l = _mm_load_si128((__m128i*)(sad16 + d));
+	// 				__m128i sad_h = _mm_load_si128((__m128i*)(sad16 + d + 8));
+
+	// 				sad_l = _mm_add_epi16(sad_l, _mm_unpacklo_epi8(diff,z));
+	// 				sad_h = _mm_add_epi16(sad_h, _mm_unpackhi_epi8(diff,z));
+
+	// 				_mm_store_si128((__m128i*)(sad16 + d), sad_l);
+	// 				_mm_store_si128((__m128i*)(sad16 + d + 8), sad_h);
+	// 			}
+	// 			nloops++;
+	// 		}
+	// 		if(overflow_possible && ((nloops+sad_ws)*255>USHRT_MAX)) 
+	// 		{/*at this point overflow could occur 
+	// 		(nloops) values have been added to sad[i]
+	// 		(nloops+sad_ws) values would have been added after the next loop over cols
+	// 		therefore an overflow could occur during the next loop
+	// 		sad has to be copied to larger type (ushort -> uint) */
+	// 			for(int i=0; i<drange; i++)
+	// 				sad32[i] += (unsigned int)sad16[i];
+	// 			memset(sad16, 0, drange*sizeof(ushort));
+	// 			nloops = 0;
+	// 			coppied_sad16 = true;
+	// 		}
+	// 	}
+	// 	/* end forward path of stereo matching */
+
+	// 	if(!overflow_possible || !coppied_sad16)
+	// 	{//all data is in sad16 -> copy to sad32
+	// 		for(int i=0; i<drange; i++)
+	// 		{
+	// 			sad32[i] = static_cast<unsigned int>(sad16[i]);
+	// 		}
+	// 	}
+	// 	else
+	// 	{/* the residual rows accumulated after the last flush are still in sad16;
+	// 	 * they must be added to the flushed partial sums in sad32 (sad32 was
+	// 	 * zeroed by the caller before the call) */
+	// 		for(int i=0; i<drange; i++)
+	// 		{
+	// 			sad32[i] += static_cast<unsigned int>(sad16[i]);
+	// 		}
+	// 	}
+	// 	/* clean up: nothing to free, sad16 is owned by the caller */
+
+	// }
+
+
+	static inline void flushSAD16x16_SSE2(unsigned int* dst, const __m128i acc_lo, const __m128i acc_hi, const bool add)
+	{
+		const __m128i zero = _mm_setzero_si128();
+
+		__m128i v0 = _mm_unpacklo_epi16(acc_lo, zero);
+		__m128i v1 = _mm_unpackhi_epi16(acc_lo, zero);
+		__m128i v2 = _mm_unpacklo_epi16(acc_hi, zero);
+		__m128i v3 = _mm_unpackhi_epi16(acc_hi, zero);
+
+		if(add)
+		{
+			v0 = _mm_add_epi32(v0, _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst)));
+			v1 = _mm_add_epi32(v1, _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + 4)));
+			v2 = _mm_add_epi32(v2, _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + 8)));
+			v3 = _mm_add_epi32(v3, _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + 12)));
+		}
+
+		_mm_storeu_si128(reinterpret_cast<__m128i*>(dst), v0);
+		_mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 4), v1);
+		_mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 8), v2);
+		_mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 12), v3);
+	}
+
 	void SparseStereoBM::computeSADvector(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
-		/* start forward path of stereo matching */
-		int wsh = sad_ws/2;
-		int nloops;
-		int drange = abs(i_end-i_start)+1;
-		int h_shift = abs(i_feat-i_start); 
-	
-		int max_sad = sad_ws*sad_ws*255; 
-		/*large sad window size  can cause overflow in sad[ushort]*/
-		bool overflow_possible = false;
-		if(max_sad>USHRT_MAX) overflow_possible = true;
+		(void)sad16;
 
-		bool coppied_sad16 = false;
-		
-		/* sad16 is a caller-provided scratch buffer (>= drange elements), so no
-		 * allocation is needed here anymore; it is zeroed before use */
-		memset(sad16, 0, drange*sizeof(ushort));
+		const int wsh = sad_ws / 2;
+		const int drange = abs(i_end - i_start) + 1;
+		const int h_shift = abs(i_feat - i_start);
 
-		nloops=0;
-		for(int m=mrow-wsh; m<=mrow+wsh; m++)	//rows
+		CV_Assert((drange & 15) == 0);
+		CV_Assert(sad_ws > 0 && (sad_ws & 1) != 0);
+		CV_Assert(sad_ws <= 257);
+
+		const int m0 = mrow - wsh;
+		const int m1 = mrow + wsh;
+		const int ref_x0 = i_start - wsh;
+		const int feat_x0 = ref_x0 + h_shift;
+
+		/*
+		* 65535 / 255 = 257.
+		*
+		* Keep at most 257 pixel differences in each uint16 lane before
+		* widening to uint32.
+		*
+		* Since a complete row contributes sad_ws pixels:
+		*/
+		const int rows_per_chunk = 257 / sad_ws;
+
+		const uchar* feat_data = img_feat.data;
+		const uchar* ref_data = img_ref.data;
+
+		const size_t feat_step = img_feat.step[0];
+		const size_t ref_step = img_ref.step[0];
+
+		const __m128i zero = _mm_setzero_si128();
+
+		int d = 0;
+
+		/*
+		* Main path: 32 disparities at once.
+		*
+		* Four XMM registers hold:
+		*
+		*   acc0_lo : d +  0..7
+		*   acc0_hi : d +  8..15
+		*   acc1_lo : d + 16..23
+		*   acc1_hi : d + 24..31
+		*/
+		for(; d + 32 <= drange; d += 32)
 		{
-			const uchar* ptr_ref = img_ref.ptr<uchar>(m); //points to start of current img row
-			const uchar* ptr_feat = img_feat.ptr<uchar>(m);
-			
-			for(int n=i_start-wsh; n<=i_start+wsh; n++)	//cols
-			{
-				__m128i v_feat = _mm_set1_epi8((char)(*(ptr_feat+n+h_shift)));
-				__m128i z = _mm_setzero_si128();
+			bool first_chunk = true;
 
-				for(int d=0; d<drange; d+=16)
+			for(int mb = m0; mb <= m1; mb += rows_per_chunk)
+			{
+				int me = mb + rows_per_chunk - 1;
+
+				if(me > m1)
+					me = m1;
+
+				__m128i acc0_lo = zero;
+				__m128i acc0_hi = zero;
+				__m128i acc1_lo = zero;
+				__m128i acc1_hi = zero;
+
+				for(int m = mb; m <= me; ++m)
 				{
-					__m128i v_ref = _mm_loadu_si128((__m128i*)(ptr_ref+n+d));		
-					__m128i diff = _mm_adds_epu8(_mm_subs_epu8(v_ref,v_feat),_mm_subs_epu8(v_feat,v_ref));
-					
-					__m128i sad_l = _mm_load_si128((__m128i*)(sad16 + d));
-					__m128i sad_h = _mm_load_si128((__m128i*)(sad16 + d + 8));
+					const uchar* ptr_feat = feat_data + static_cast<size_t>(m) * feat_step + feat_x0;
+					const uchar* ptr_ref = ref_data + static_cast<size_t>(m) * ref_step + ref_x0 + d;
 
-					sad_l = _mm_add_epi16(sad_l, _mm_unpacklo_epi8(diff,z));
-					sad_h = _mm_add_epi16(sad_h, _mm_unpackhi_epi8(diff,z));
+					for(int n = 0; n < sad_ws; ++n)
+					{
+						const __m128i v_feat = _mm_set1_epi8(static_cast<char>(*ptr_feat));
 
-					_mm_store_si128((__m128i*)(sad16 + d), sad_l);
-					_mm_store_si128((__m128i*)(sad16 + d + 8), sad_h);
+						const __m128i v_ref0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr_ref));
+						const __m128i diff0 = _mm_adds_epu8(_mm_subs_epu8(v_ref0, v_feat), _mm_subs_epu8(v_feat, v_ref0));
+
+						acc0_lo = _mm_add_epi16(acc0_lo, _mm_unpacklo_epi8(diff0, zero));
+						acc0_hi = _mm_add_epi16(acc0_hi, _mm_unpackhi_epi8(diff0, zero));
+
+						const __m128i v_ref1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr_ref + 16));
+						const __m128i diff1 = _mm_adds_epu8(_mm_subs_epu8(v_ref1, v_feat), _mm_subs_epu8(v_feat, v_ref1));
+
+						acc1_lo = _mm_add_epi16(acc1_lo, _mm_unpacklo_epi8(diff1, zero));
+						acc1_hi = _mm_add_epi16(acc1_hi, _mm_unpackhi_epi8(diff1, zero));
+
+						++ptr_feat;
+						++ptr_ref;
+					}
 				}
-				nloops++;
-			}
-			if(overflow_possible && ((nloops+sad_ws)*255>USHRT_MAX)) 
-			{/*at this point overflow could occur 
-			(nloops) values have been added to sad[i]
-			(nloops+sad_ws) values would have been added after the next loop over cols
-			therefore an overflow could occur during the next loop
-			sad has to be copied to larger type (ushort -> uint) */
-				for(int i=0; i<drange; i++)
-					sad32[i] += (unsigned int)sad16[i];
-				memset(sad16, 0, drange*sizeof(ushort));
-				nloops = 0;
-				coppied_sad16 = true;
-			}
-		}
-		/* end forward path of stereo matching */
 
-		if(!overflow_possible || !coppied_sad16)
-		{//all data is in sad16 -> copy to sad32
-			for(int i=0; i<drange; i++)
-			{
-				sad32[i] = static_cast<unsigned int>(sad16[i]);
-			}
-		}
-		else
-		{/* the residual rows accumulated after the last flush are still in sad16;
-		 * they must be added to the flushed partial sums in sad32 (sad32 was
-		 * zeroed by the caller before the call) */
-			for(int i=0; i<drange; i++)
-			{
-				sad32[i] += static_cast<unsigned int>(sad16[i]);
-			}
-		}
-		/* clean up: nothing to free, sad16 is owned by the caller */
+				flushSAD16x16_SSE2(sad32 + d, acc0_lo, acc0_hi, !first_chunk);
+				flushSAD16x16_SSE2(sad32 + d + 16, acc1_lo, acc1_hi, !first_chunk);
 
+				first_chunk = false;
+			}
+		}
+
+		/*
+		* drange is a multiple of 16, therefore only one
+		* 16-disparity block can remain.
+		*/
+		if(d < drange)
+		{
+			bool first_chunk = true;
+
+			for(int mb = m0; mb <= m1; mb += rows_per_chunk)
+			{
+				int me = mb + rows_per_chunk - 1;
+
+				if(me > m1)
+					me = m1;
+
+				__m128i acc_lo = zero;
+				__m128i acc_hi = zero;
+
+				for(int m = mb; m <= me; ++m)
+				{
+					const uchar* ptr_feat = feat_data + static_cast<size_t>(m) * feat_step + feat_x0;
+					const uchar* ptr_ref = ref_data + static_cast<size_t>(m) * ref_step + ref_x0 + d;
+
+					for(int n = 0; n < sad_ws; ++n)
+					{
+						const __m128i v_feat = _mm_set1_epi8(static_cast<char>(*ptr_feat));
+						const __m128i v_ref = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr_ref));
+
+						const __m128i diff = _mm_adds_epu8(_mm_subs_epu8(v_ref, v_feat), _mm_subs_epu8(v_feat, v_ref));
+
+						acc_lo = _mm_add_epi16(acc_lo, _mm_unpacklo_epi8(diff, zero));
+						acc_hi = _mm_add_epi16(acc_hi, _mm_unpackhi_epi8(diff, zero));
+
+						++ptr_feat;
+						++ptr_ref;
+					}
+				}
+
+				flushSAD16x16_SSE2(sad32 + d, acc_lo, acc_hi, !first_chunk);
+
+				first_chunk = false;
+			}
+		}
 	}
+
 
 	void SparseStereoBM::sampleCorrelationSAD_SSE(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
 	{
@@ -568,7 +734,12 @@ namespace mycv
 			/* sad16 is a caller-provided scratch buffer (7*8 ushorts), so no
 			 * allocation is needed here anymore; it is zeroed before use */
 			memset(sad16, 0, 7*8*sizeof(ushort));
-			
+
+			// Lane index vector used to build the partial-chunk byte mask in
+			// the column loop below (ipl_ws is a multiple of 8, so the last
+			// 16-column chunk can be partial when ipl_ws = 8 or 24).
+			const __m128i lane_idx = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
+
 			for(int m=mrow-wsh+1; m<=mrow+wsh; m++)		//rows
 			{
 				const uchar* ptr_l = img_l.ptr<uchar>(m);	//points to start of current img row
@@ -578,7 +749,15 @@ namespace mycv
 				
 				for(int d=0; d<ipl_ws; d+=16)	//cols
 				{
-					__m128i v_l = _mm_loadu_si128((__m128i*)(ptr_l+i_start+d));	//load feature data
+					/* Partial-chunk mask: lanes beyond the window (ipl_ws = 8
+					 * or 24) must contribute exactly zero. Without this the
+					 * kernel accumulates 8 out-of-window columns, diverging
+					 * from the scalar reference (and reading past the row end
+					 * near the right image border). */
+					const int valid = std::min(16, ipl_ws - d);
+					const __m128i cmask = _mm_cmplt_epi8(lane_idx, _mm_set1_epi8((char)valid));
+
+					__m128i v_l = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_l+i_start+d)), cmask);	//load feature data
 
 					for(int n=-1; n<2; n++)	//left-right-middle
 					{
@@ -586,7 +765,7 @@ namespace mycv
 						__m128i sad_epu8, sad_epu8l, sad_epu8r, sad_epu16, sad_epu16l, sad_epu16r;
 						if(n==1)
 						{/* no interpolation; take right image values directly */
-							ipl_v = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d));
+							ipl_v = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d)), cmask);
 							
 							sad_epu8   = _mm_sad_epu8(v_l,ipl_v);
 							sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
@@ -599,8 +778,8 @@ namespace mycv
 							
 						}else 
 						{/* interpolate values */
-							__m128i v1_r = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d));	
-							__m128i v2_r = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1));
+							__m128i v1_r = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d)), cmask);
+							__m128i v2_r = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1)), cmask);
 
 							/* compute interpolated values; i.e. average */
 							ipl_v  = _mm_avg_epu8(v1_r,v2_r);

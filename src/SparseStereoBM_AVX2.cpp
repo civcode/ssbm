@@ -19,6 +19,18 @@
 #include <cpuid.h>
 #include <cstring>
 
+
+#include <climits>
+
+
+#if defined(_MSC_VER)
+#define SAD_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define SAD_NOINLINE __attribute__((noinline))
+#else
+#define SAD_NOINLINE
+#endif
+
 /* OpenCV 4 compatibility: CV_CAST_8U was removed in OpenCV 4.
  * Restore its OpenCV 3 semantics for the 128-bit remainder of the AVX2
  * prefilter. */
@@ -64,6 +76,272 @@ namespace mycv
 		return has_avx2;
 	}
 
+	static inline __m128i sad_hi128(const __m256i v)
+	{
+		return _mm256_extracti128_si256(v, 1);
+	}
+
+	static inline void sad_store32(unsigned int* dst, const __m256i acc_a, const __m256i acc_b)
+	{
+		const __m256i v0 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc_a));
+		const __m256i v1 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc_b));
+		const __m256i v2 = _mm256_cvtepu16_epi32(sad_hi128(acc_a));
+		const __m256i v3 = _mm256_cvtepu16_epi32(sad_hi128(acc_b));
+
+		_mm256_storeu_si256((__m256i*)(dst), v0);
+		_mm256_storeu_si256((__m256i*)(dst + 8), v1);
+		_mm256_storeu_si256((__m256i*)(dst + 16), v2);
+		_mm256_storeu_si256((__m256i*)(dst + 24), v3);
+	}
+
+	static inline void sad_add32(unsigned int* dst, const __m256i acc_a, const __m256i acc_b)
+	{
+		__m256i v0 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc_a));
+		__m256i v1 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc_b));
+		__m256i v2 = _mm256_cvtepu16_epi32(sad_hi128(acc_a));
+		__m256i v3 = _mm256_cvtepu16_epi32(sad_hi128(acc_b));
+
+		v0 = _mm256_add_epi32(v0, _mm256_loadu_si256((const __m256i*)(dst)));
+		v1 = _mm256_add_epi32(v1, _mm256_loadu_si256((const __m256i*)(dst + 8)));
+		v2 = _mm256_add_epi32(v2, _mm256_loadu_si256((const __m256i*)(dst + 16)));
+		v3 = _mm256_add_epi32(v3, _mm256_loadu_si256((const __m256i*)(dst + 24)));
+
+		_mm256_storeu_si256((__m256i*)(dst), v0);
+		_mm256_storeu_si256((__m256i*)(dst + 8), v1);
+		_mm256_storeu_si256((__m256i*)(dst + 16), v2);
+		_mm256_storeu_si256((__m256i*)(dst + 24), v3);
+	}
+
+	template<int Blocks>
+	SAD_NOINLINE static void sad_tile_avx2(const uchar* feat_data, const size_t feat_step, const uchar* ref_data, const size_t ref_step, const int m0, const int m1, const int n0, const int n4, const int rem, const int h_shift, const int rows_per_chunk, const int d, unsigned int* sad32)
+	{
+		static_assert(Blocks == 1 || Blocks == 2, "Blocks must be 1 or 2");
+
+		const __m256i zero = _mm256_setzero_si256();
+		bool first_chunk = true;
+
+		for(int mb = m0; mb <= m1; mb += rows_per_chunk)
+		{
+			int me = mb + rows_per_chunk - 1;
+			if(me > m1)
+				me = m1;
+
+			__m256i acc0a = zero;
+			__m256i acc0b = zero;
+			__m256i acc1a = zero;
+			__m256i acc1b = zero;
+
+			for(int m = mb; m <= me; ++m)
+			{
+				const uchar* ptr_ref = ref_data + (size_t)m * ref_step;
+				const uchar* ptr_feat = feat_data + (size_t)m * feat_step;
+
+				/*
+				 * Four horizontal pixels at a time.
+				 *
+				 * acc?a contains disparities:
+				 *   0..7 and 16..23
+				 *
+				 * acc?b contains disparities:
+				 *   8..15 and 24..31
+				 */
+				for(int n = n0; n < n4; n += 4)
+				{
+					std::uint32_t feat4;
+					std::memcpy(&feat4, ptr_feat + n + h_shift, sizeof(feat4));
+
+					const __m256i v_feat4 = _mm256_set1_epi32((int)feat4);
+
+					const __m256i r00 = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d));
+					const __m256i r08 = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d + 8));
+
+					acc0a = _mm256_add_epi16(acc0a, _mm256_mpsadbw_epu8(r00, v_feat4, 0));
+					acc0b = _mm256_add_epi16(acc0b, _mm256_mpsadbw_epu8(r08, v_feat4, 0));
+
+					if(Blocks == 2)
+					{
+						const __m256i r32 = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d + 32));
+						const __m256i r40 = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d + 40));
+
+						acc1a = _mm256_add_epi16(acc1a, _mm256_mpsadbw_epu8(r32, v_feat4, 0));
+						acc1b = _mm256_add_epi16(acc1b, _mm256_mpsadbw_epu8(r40, v_feat4, 0));
+					}
+				}
+
+				/*
+				 * sad_ws is odd, so rem is either 1 or 3.
+				 *
+				 * rem == 3:
+				 *     Instead of doing three byte-wise columns,
+				 *     process one four-byte block overlapping the
+				 *     previous column, then subtract that duplicate.
+				 *
+				 * rem == 1:
+				 *     Process the final column normally.
+				 */
+				const int n = (rem == 3) ? (n4 - 1) : n4;
+
+				if(rem == 3)
+				{
+					std::uint32_t feat4;
+					std::memcpy(&feat4, ptr_feat + n + h_shift, sizeof(feat4));
+
+					const __m256i v_feat4 = _mm256_set1_epi32((int)feat4);
+
+					const __m256i r00 = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d));
+					const __m256i r08 = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d + 8));
+
+					acc0a = _mm256_add_epi16(acc0a, _mm256_mpsadbw_epu8(r00, v_feat4, 0));
+					acc0b = _mm256_add_epi16(acc0b, _mm256_mpsadbw_epu8(r08, v_feat4, 0));
+
+					if(Blocks == 2)
+					{
+						const __m256i r32 = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d + 32));
+						const __m256i r40 = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d + 40));
+
+						acc1a = _mm256_add_epi16(acc1a, _mm256_mpsadbw_epu8(r32, v_feat4, 0));
+						acc1b = _mm256_add_epi16(acc1b, _mm256_mpsadbw_epu8(r40, v_feat4, 0));
+					}
+				}
+
+				const __m256i v_feat1 = _mm256_set1_epi8((char)ptr_feat[n + h_shift]);
+
+				{
+					const __m256i v_ref = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d));
+					const __m256i diff = _mm256_sub_epi8(_mm256_max_epu8(v_ref, v_feat1), _mm256_min_epu8(v_ref, v_feat1));
+					const __m256i diff_a = _mm256_unpacklo_epi8(diff, zero);
+					const __m256i diff_b = _mm256_unpackhi_epi8(diff, zero);
+
+					if(rem == 3)
+					{
+						acc0a = _mm256_sub_epi16(acc0a, diff_a);
+						acc0b = _mm256_sub_epi16(acc0b, diff_b);
+					}
+					else
+					{
+						acc0a = _mm256_add_epi16(acc0a, diff_a);
+						acc0b = _mm256_add_epi16(acc0b, diff_b);
+					}
+				}
+
+				if(Blocks == 2)
+				{
+					const __m256i v_ref = _mm256_loadu_si256((const __m256i*)(ptr_ref + n + d + 32));
+					const __m256i diff = _mm256_sub_epi8(_mm256_max_epu8(v_ref, v_feat1), _mm256_min_epu8(v_ref, v_feat1));
+					const __m256i diff_a = _mm256_unpacklo_epi8(diff, zero);
+					const __m256i diff_b = _mm256_unpackhi_epi8(diff, zero);
+
+					if(rem == 3)
+					{
+						acc1a = _mm256_sub_epi16(acc1a, diff_a);
+						acc1b = _mm256_sub_epi16(acc1b, diff_b);
+					}
+					else
+					{
+						acc1a = _mm256_add_epi16(acc1a, diff_a);
+						acc1b = _mm256_add_epi16(acc1b, diff_b);
+					}
+				}
+			}
+
+			if(first_chunk)
+			{
+				sad_store32(sad32 + d, acc0a, acc0b);
+
+				if(Blocks == 2)
+					sad_store32(sad32 + d + 32, acc1a, acc1b);
+
+				first_chunk = false;
+			}
+			else
+			{
+				sad_add32(sad32 + d, acc0a, acc0b);
+
+				if(Blocks == 2)
+					sad_add32(sad32 + d + 32, acc1a, acc1b);
+			}
+		}
+	}
+
+	SAD_NOINLINE static void sad_tail16_avx2(const uchar* feat_data, const size_t feat_step, const uchar* ref_data, const size_t ref_step, const int m0, const int m1, const int n0, const int n4, const int rem, const int h_shift, const int rows_per_chunk, const int d, unsigned int* sad32)
+	{
+		const __m256i zero = _mm256_setzero_si256();
+		bool first_chunk = true;
+
+		for(int mb = m0; mb <= m1; mb += rows_per_chunk)
+		{
+			int me = mb + rows_per_chunk - 1;
+			if(me > m1)
+				me = m1;
+
+			/*
+			 * 16 contiguous disparity accumulators.
+			 *
+			 * Low 128-bit lane:  d + 0..7
+			 * High 128-bit lane: d + 8..15
+			 */
+			__m256i acc = zero;
+
+			for(int m = mb; m <= me; ++m)
+			{
+				const uchar* ptr_ref = ref_data + (size_t)m * ref_step;
+				const uchar* ptr_feat = feat_data + (size_t)m * feat_step;
+
+				for(int n = n0; n < n4; n += 4)
+				{
+					std::uint32_t feat4;
+					std::memcpy(&feat4, ptr_feat + n + h_shift, sizeof(feat4));
+
+					const __m128i r0 = _mm_loadu_si128((const __m128i*)(ptr_ref + n + d));
+					const __m128i r8 = _mm_loadu_si128((const __m128i*)(ptr_ref + n + d + 8));
+					const __m256i v_ref = _mm256_inserti128_si256(_mm256_castsi128_si256(r0), r8, 1);
+					const __m256i v_feat4 = _mm256_set1_epi32((int)feat4);
+
+					acc = _mm256_add_epi16(acc, _mm256_mpsadbw_epu8(v_ref, v_feat4, 0));
+				}
+
+				const int n = (rem == 3) ? (n4 - 1) : n4;
+
+				if(rem == 3)
+				{
+					std::uint32_t feat4;
+					std::memcpy(&feat4, ptr_feat + n + h_shift, sizeof(feat4));
+
+					const __m128i r0 = _mm_loadu_si128((const __m128i*)(ptr_ref + n + d));
+					const __m128i r8 = _mm_loadu_si128((const __m128i*)(ptr_ref + n + d + 8));
+					const __m256i v_ref = _mm256_inserti128_si256(_mm256_castsi128_si256(r0), r8, 1);
+					const __m256i v_feat4 = _mm256_set1_epi32((int)feat4);
+
+					acc = _mm256_add_epi16(acc, _mm256_mpsadbw_epu8(v_ref, v_feat4, 0));
+				}
+
+				const __m128i v_feat1 = _mm_set1_epi8((char)ptr_feat[n + h_shift]);
+				const __m128i v_ref1 = _mm_loadu_si128((const __m128i*)(ptr_ref + n + d));
+				const __m128i diff = _mm_sub_epi8(_mm_max_epu8(v_ref1, v_feat1), _mm_min_epu8(v_ref1, v_feat1));
+				const __m256i diff16 = _mm256_cvtepu8_epi16(diff);
+
+				if(rem == 3)
+					acc = _mm256_sub_epi16(acc, diff16);
+				else
+					acc = _mm256_add_epi16(acc, diff16);
+			}
+
+			__m256i out0 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc));
+			__m256i out1 = _mm256_cvtepu16_epi32(sad_hi128(acc));
+
+			if(!first_chunk)
+			{
+				out0 = _mm256_add_epi32(out0, _mm256_loadu_si256((const __m256i*)(sad32 + d)));
+				out1 = _mm256_add_epi32(out1, _mm256_loadu_si256((const __m256i*)(sad32 + d + 8)));
+			}
+
+			_mm256_storeu_si256((__m256i*)(sad32 + d), out0);
+			_mm256_storeu_si256((__m256i*)(sad32 + d + 8), out1);
+
+			first_chunk = false;
+		}
+	}
+
 	//
 	// The high 128 bits of a, as a 128-bit register:
 	// permute 64-bit chunks [2,3,0,0] and take the low half.
@@ -86,107 +364,175 @@ namespace mycv
 	// _mm256_unpackhi_epi8(a, z) produces:
 	//   lanes 0..7   = a[8..15],     lanes 8..15 = a[24..31]
 	//
+	// void SparseStereoBM::computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
+	// {
+	// 	/* start forward path of stereo matching */
+	// 	int wsh = sad_ws/2;
+	// 	int nloops;
+	// 	int drange = abs(i_end-i_start)+1;
+	// 	int h_shift = abs(i_feat-i_start);
+
+	// 	int max_sad = sad_ws*sad_ws*255;
+	// 	/*large sad window size can cause overflow in sad[ushort]*/
+	// 	bool overflow_possible = false;
+	// 	if(max_sad>USHRT_MAX) overflow_possible = true;
+
+	// 	bool coppied_sad16 = false;
+
+	// 	memset(sad16, 0, drange*sizeof(ushort));
+
+	// 	nloops=0;
+	// 	for(int m=mrow-wsh; m<=mrow+wsh; m++)	//rows
+	// 	{
+	// 		const uchar* ptr_ref = img_ref.ptr<uchar>(m);
+	// 		const uchar* ptr_feat = img_feat.ptr<uchar>(m);
+
+	// 		for(int n=i_start-wsh; n<=i_start+wsh; n++)	//cols
+	// 		{
+	// 			const __m256i v_feat = _mm256_set1_epi8((char)(*(ptr_feat+n+h_shift)));
+	// 			const __m256i z = _mm256_setzero_si256();
+
+	// 			// 32 disparity values per iteration
+	// 			for(int d=0; d+32<=drange; d+=32)
+	// 			{
+	// 				const __m256i v_ref = _mm256_loadu_si256((const __m256i*)(ptr_ref+n+d));
+	// 				const __m256i diff = _mm256_adds_epu8(_mm256_subs_epu8(v_ref,v_feat),_mm256_subs_epu8(v_feat,v_ref));
+
+	// 				const __m256i acc_l = _mm256_unpacklo_epi8(diff, z);
+	// 				const __m256i acc_h = _mm256_unpackhi_epi8(diff, z);
+
+	// 				__m128i sad0 = _mm_loadu_si128((const __m128i*)(sad16 + d));
+	// 				sad0 = _mm_add_epi16(sad0, _mm256_castsi256_si128(acc_l));
+	// 				_mm_storeu_si128((__m128i*)(sad16 + d), sad0);
+
+	// 				__m128i sad1 = _mm_loadu_si128((const __m128i*)(sad16 + d + 8));
+	// 				sad1 = _mm_add_epi16(sad1, _mm256_castsi256_si128(acc_h));
+	// 				_mm_storeu_si128((__m128i*)(sad16 + d + 8), sad1);
+
+	// 				__m128i sad2 = _mm_loadu_si128((const __m128i*)(sad16 + d + 16));
+	// 				sad2 = _mm_add_epi16(sad2, hi128(acc_l));
+	// 				_mm_storeu_si128((__m128i*)(sad16 + d + 16), sad2);
+
+	// 				__m128i sad3 = _mm_loadu_si128((const __m128i*)(sad16 + d + 24));
+	// 				sad3 = _mm_add_epi16(sad3, hi128(acc_h));
+	// 				_mm_storeu_si128((__m128i*)(sad16 + d + 24), sad3);
+	// 			}
+
+	// 			// final 16-wide chunk (same 128-bit code as the SSE version)
+	// 			const __m128i v_feat128 = _mm_set1_epi8((char)(*(ptr_feat+n+h_shift)));
+	// 			const __m128i z128 = _mm_setzero_si128();
+	// 			for(int d=(drange & ~31); d<drange; d+=16)
+	// 			{
+	// 				const __m128i v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref+n+d));
+	// 				const __m128i diff = _mm_adds_epu8(_mm_subs_epu8(v_ref,v_feat128),_mm_subs_epu8(v_feat128,v_ref));
+
+	// 				__m128i sad_l = _mm_loadu_si128((const __m128i*)(sad16 + d));
+	// 				__m128i sad_h = _mm_loadu_si128((const __m128i*)(sad16 + d + 8));
+
+	// 				sad_l = _mm_add_epi16(sad_l, _mm_unpacklo_epi8(diff,z128));
+	// 				sad_h = _mm_add_epi16(sad_h, _mm_unpackhi_epi8(diff,z128));
+
+	// 				_mm_storeu_si128((__m128i*)(sad16 + d), sad_l);
+	// 				_mm_storeu_si128((__m128i*)(sad16 + d + 8), sad_h);
+	// 			}
+
+	// 			nloops++;
+	// 		}
+
+	// 		if(overflow_possible && ((nloops+sad_ws)*255>USHRT_MAX))
+	// 		{
+	// 			for(int i=0; i<drange; i++)
+	// 				sad32[i] += (unsigned int)sad16[i];
+	// 			memset(sad16, 0, drange*sizeof(ushort));
+	// 			nloops = 0;
+	// 			coppied_sad16 = true;
+	// 		}
+	// 	}
+
+	// 	if(!overflow_possible || !coppied_sad16)
+	// 	{
+	// 		for(int i=0; i<drange; i++)
+	// 		{
+	// 			sad32[i] = static_cast<unsigned int>(sad16[i]);
+	// 		}
+	// 	}
+	// 	else
+	// 	{/* the residual rows accumulated after the last flush are still in sad16;
+	// 	 * they must be added to the flushed partial sums in sad32 (sad32 was
+	// 	 * zeroed by the caller before the call) */
+	// 		for(int i=0; i<drange; i++)
+	// 		{
+	// 			sad32[i] += static_cast<unsigned int>(sad16[i]);
+	// 		}
+	// 	}
+	// }
+
+
 	void SparseStereoBM::computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
-		/* start forward path of stereo matching */
-		int wsh = sad_ws/2;
-		int nloops;
-		int drange = abs(i_end-i_start)+1;
-		int h_shift = abs(i_feat-i_start);
+		(void)sad16;
 
-		int max_sad = sad_ws*sad_ws*255;
-		/*large sad window size can cause overflow in sad[ushort]*/
-		bool overflow_possible = false;
-		if(max_sad>USHRT_MAX) overflow_possible = true;
+		const int wsh = sad_ws / 2;
+		const int drange = (i_end >= i_start) ? (i_end - i_start + 1) : (i_start - i_end + 1);
+		const int h_shift = (i_feat >= i_start) ? (i_feat - i_start) : (i_start - i_feat);
 
-		bool coppied_sad16 = false;
+		const int m0 = mrow - wsh;
+		const int m1 = mrow + wsh;
+		const int n0 = i_start - wsh;
 
-		memset(sad16, 0, drange*sizeof(ushort));
+		/*
+		* Number of horizontal pixels handled by complete
+		* 4-byte VPMPSADBW groups.
+		*/
+		const int n4 = n0 + (sad_ws & ~3);
+		const int rem = sad_ws & 3;
 
-		nloops=0;
-		for(int m=mrow-wsh; m<=mrow+wsh; m++)	//rows
+		/*
+		* A uint16 accumulator can safely contain at most
+		*
+		*     floor(65535 / 255) = 257
+		*
+		* individual pixel differences.
+		*
+		* Chunking by complete rows therefore guarantees
+		* no 16-bit wraparound.
+		*/
+		const int rows_per_chunk = USHRT_MAX / (sad_ws * 255);
+
+		const uchar* feat_data = img_feat.data;
+		const uchar* ref_data = img_ref.data;
+		const size_t feat_step = img_feat.step;
+		const size_t ref_step = img_ref.step;
+
+		int d = 0;
+
+		/*
+		* Main path: 64 disparities.
+		*
+		* This uses four YMM uint16 accumulators:
+		*
+		*   acc0a / acc0b -> d +  0..31
+		*   acc1a / acc1b -> d + 32..63
+		*
+		* Keeping the tile at 64 avoids excessive register pressure
+		* while reusing the feature broadcast between two disparity
+		* groups.
+		*/
+		for(; d + 64 <= drange; d += 64)
+			sad_tile_avx2<2>(feat_data, feat_step, ref_data, ref_step, m0, m1, n0, n4, rem, h_shift, rows_per_chunk, d, sad32);
+
+		if(d + 32 <= drange)
 		{
-			const uchar* ptr_ref = img_ref.ptr<uchar>(m);
-			const uchar* ptr_feat = img_feat.ptr<uchar>(m);
-
-			for(int n=i_start-wsh; n<=i_start+wsh; n++)	//cols
-			{
-				const __m256i v_feat = _mm256_set1_epi8((char)(*(ptr_feat+n+h_shift)));
-				const __m256i z = _mm256_setzero_si256();
-
-				// 32 disparity values per iteration
-				for(int d=0; d+32<=drange; d+=32)
-				{
-					const __m256i v_ref = _mm256_loadu_si256((const __m256i*)(ptr_ref+n+d));
-					const __m256i diff = _mm256_adds_epu8(_mm256_subs_epu8(v_ref,v_feat),_mm256_subs_epu8(v_feat,v_ref));
-
-					const __m256i acc_l = _mm256_unpacklo_epi8(diff, z);
-					const __m256i acc_h = _mm256_unpackhi_epi8(diff, z);
-
-					__m128i sad0 = _mm_loadu_si128((const __m128i*)(sad16 + d));
-					sad0 = _mm_add_epi16(sad0, _mm256_castsi256_si128(acc_l));
-					_mm_storeu_si128((__m128i*)(sad16 + d), sad0);
-
-					__m128i sad1 = _mm_loadu_si128((const __m128i*)(sad16 + d + 8));
-					sad1 = _mm_add_epi16(sad1, _mm256_castsi256_si128(acc_h));
-					_mm_storeu_si128((__m128i*)(sad16 + d + 8), sad1);
-
-					__m128i sad2 = _mm_loadu_si128((const __m128i*)(sad16 + d + 16));
-					sad2 = _mm_add_epi16(sad2, hi128(acc_l));
-					_mm_storeu_si128((__m128i*)(sad16 + d + 16), sad2);
-
-					__m128i sad3 = _mm_loadu_si128((const __m128i*)(sad16 + d + 24));
-					sad3 = _mm_add_epi16(sad3, hi128(acc_h));
-					_mm_storeu_si128((__m128i*)(sad16 + d + 24), sad3);
-				}
-
-				// final 16-wide chunk (same 128-bit code as the SSE version)
-				const __m128i v_feat128 = _mm_set1_epi8((char)(*(ptr_feat+n+h_shift)));
-				const __m128i z128 = _mm_setzero_si128();
-				for(int d=(drange & ~31); d<drange; d+=16)
-				{
-					const __m128i v_ref = _mm_loadu_si128((const __m128i*)(ptr_ref+n+d));
-					const __m128i diff = _mm_adds_epu8(_mm_subs_epu8(v_ref,v_feat128),_mm_subs_epu8(v_feat128,v_ref));
-
-					__m128i sad_l = _mm_loadu_si128((const __m128i*)(sad16 + d));
-					__m128i sad_h = _mm_loadu_si128((const __m128i*)(sad16 + d + 8));
-
-					sad_l = _mm_add_epi16(sad_l, _mm_unpacklo_epi8(diff,z128));
-					sad_h = _mm_add_epi16(sad_h, _mm_unpackhi_epi8(diff,z128));
-
-					_mm_storeu_si128((__m128i*)(sad16 + d), sad_l);
-					_mm_storeu_si128((__m128i*)(sad16 + d + 8), sad_h);
-				}
-
-				nloops++;
-			}
-
-			if(overflow_possible && ((nloops+sad_ws)*255>USHRT_MAX))
-			{
-				for(int i=0; i<drange; i++)
-					sad32[i] += (unsigned int)sad16[i];
-				memset(sad16, 0, drange*sizeof(ushort));
-				nloops = 0;
-				coppied_sad16 = true;
-			}
+			sad_tile_avx2<1>(feat_data, feat_step, ref_data, ref_step, m0, m1, n0, n4, rem, h_shift, rows_per_chunk, d, sad32);
+			d += 32;
 		}
 
-		if(!overflow_possible || !coppied_sad16)
-		{
-			for(int i=0; i<drange; i++)
-			{
-				sad32[i] = static_cast<unsigned int>(sad16[i]);
-			}
-		}
-		else
-		{/* the residual rows accumulated after the last flush are still in sad16;
-		 * they must be added to the flushed partial sums in sad32 (sad32 was
-		 * zeroed by the caller before the call) */
-			for(int i=0; i<drange; i++)
-			{
-				sad32[i] += static_cast<unsigned int>(sad16[i]);
-			}
-		}
+		/*
+		* drange is a multiple of 16, so only a single
+		* 16-disparity tail can remain.
+		*/
+		if(d < drange)
+			sad_tail16_avx2(feat_data, feat_step, ref_data, ref_step, m0, m1, n0, n4, rem, h_shift, rows_per_chunk, d, sad32);
 	}
 
 	//
@@ -245,12 +591,23 @@ namespace mycv
 					const uchar* ptr_l = img_l.ptr<uchar>(m);
 					const uchar* ptr_r = img_r.ptr<uchar>(m);
 					const int r_off = i_start - static_cast<int>(dispval);
+					/* ipl_ws is a multiple of 8: for ipl_ws = 24 the 32-byte chunk holds
+					 * 8 columns beyond the window. Mask those lanes so they contribute
+					 * exactly zero (bit-exact with the scalar reference; also avoids
+					 * reading past the row end near the right image border). */
+					// 256-bit integer comparisons need AVX-512VL, so build the
+					// mask from two 128-bit comparisons (SSE4.1) and join them.
+					static const __m128i lane_idx_lo = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
+					static const __m128i lane_idx_hi = _mm_set_epi8(31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16);
+					const __m128i cmask_lo = _mm_cmplt_epi8(lane_idx_lo, _mm_set1_epi8((char)ipl_ws));
+					const __m128i cmask_hi = _mm_cmplt_epi8(lane_idx_hi, _mm_set1_epi8((char)ipl_ws));
+					const __m256i cmask256 = _mm256_inserti128_si256(_mm256_castsi128_si256(cmask_lo), cmask_hi, 1);
 
-					const __m256i v_l = _mm256_loadu_si256((const __m256i*)(ptr_l + i_start));
+					const __m256i v_l = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_l + i_start)), cmask256);
 
 					{ // n = -1 : slots 0, 1, 2
-						const __m256i v1 = _mm256_loadu_si256((const __m256i*)(ptr_r + r_off - 1));
-						const __m256i v2 = _mm256_loadu_si256((const __m256i*)(ptr_r + r_off));
+						const __m256i v1 = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_r + r_off - 1)), cmask256);
+						const __m256i v2 = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_r + r_off)), cmask256);
 						const __m256i ipl   = _mm256_avg_epu8(v1, v2);
 						const __m256i iplvl = _mm256_avg_epu8(v1, ipl);
 						const __m256i iplvr = _mm256_avg_epu8(v2, ipl);
@@ -259,8 +616,8 @@ namespace mycv
 						add_slot(sad16 + 8*2, _mm256_sad_epu8(v_l, iplvr));
 					}
 					{ // n = 0 : slots 3, 4, 5
-						const __m256i v1 = _mm256_loadu_si256((const __m256i*)(ptr_r + r_off));
-						const __m256i v2 = _mm256_loadu_si256((const __m256i*)(ptr_r + r_off + 1));
+						const __m256i v1 = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_r + r_off)), cmask256);
+						const __m256i v2 = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_r + r_off + 1)), cmask256);
 						const __m256i ipl   = _mm256_avg_epu8(v1, v2);
 						const __m256i iplvl = _mm256_avg_epu8(v1, ipl);
 						const __m256i iplvr = _mm256_avg_epu8(v2, ipl);
@@ -271,7 +628,7 @@ namespace mycv
 					{ // n = 1 : slot 6
 						// The SSE version reads this slot at i_start - dispval + d
 						// (no n offset) - the same 32 bytes as v2 above.
-						const __m256i ipl = _mm256_loadu_si256((const __m256i*)(ptr_r + r_off));
+						const __m256i ipl = _mm256_and_si256(_mm256_loadu_si256((const __m256i*)(ptr_r + r_off)), cmask256);
 						add_slot(sad16 + 8*6, _mm256_sad_epu8(v_l, ipl));
 					}
 				}
@@ -280,6 +637,7 @@ namespace mycv
 			{
 				// Window of 8 or 16 columns: exact 128-bit code of the SSE version.
 				__m128i z = _mm_setzero_si128();
+				const __m128i lane_idx = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
 				for(int m=mrow-wsh+1; m<=mrow+wsh; m++)		//rows
 				{
 					const uchar* ptr_l = img_l.ptr<uchar>(m);
@@ -287,7 +645,13 @@ namespace mycv
 
 					for(int d=0; d<ipl_ws; d+=16)	//cols
 					{
-						__m128i v_l = _mm_loadu_si128((__m128i*)(ptr_l+i_start+d));
+						/* Partial-chunk mask: lanes beyond the window (ipl_ws = 8 or 24)
+						 * must contribute exactly zero (bit-exact with the scalar
+						 * reference; also avoids reading past the row end near the
+						 * right image border). */
+						const int valid = std::min(16, ipl_ws - d);
+						const __m128i cmask = _mm_cmplt_epi8(lane_idx, _mm_set1_epi8((char)valid));
+						__m128i v_l = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_l+i_start+d)), cmask);
 
 						for(int n=-1; n<2; n++)
 						{
@@ -295,7 +659,7 @@ namespace mycv
 							__m128i sad_epu8, sad_epu8l, sad_epu8r, sad_epu16, sad_epu16l, sad_epu16r;
 							if(n==1)
 							{
-								ipl_v = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d));
+								ipl_v = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d)), cmask);
 
 								sad_epu8   = _mm_sad_epu8(v_l,ipl_v);
 								sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
@@ -307,8 +671,8 @@ namespace mycv
 
 							}else
 							{
-								__m128i v1_r = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d));
-								__m128i v2_r = _mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1));
+								__m128i v1_r = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d)), cmask);
+								__m128i v2_r = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1)), cmask);
 
 								ipl_v  = _mm_avg_epu8(v1_r,v2_r);
 								ipl_vl = _mm_avg_epu8(v1_r,ipl_v);
