@@ -765,36 +765,11 @@ namespace mycv
 		}
 	}
 
-}
-
-#else
-
-// This translation unit was compiled without -mavx2: the "AVX2" entry
-// points forward to the SSE implementations and the dispatcher reports
-// AVX2 as unavailable, so behaviour is unchanged.
-namespace mycv
-{
-
-	bool cpuHasAVX2()
-	{
-		return false;
-	}
-
-	void SparseStereoBM::computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
-	{
-		computeSADvector_SSE(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
-	}
-
-	void SparseStereoBM::computeSubpixelDisparity_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
-	{
-		computeSubpixelDisparity_SSE(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
-	}
-
 	void SparseStereoBM::sampleCorrelationSAD_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
 	{
 		if (!cpuHasAVX2())
 		{
-			sampleCorrelationSAD_SSE(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
+			sampleCorrelationSAD(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
 			return;
 		}
 
@@ -868,14 +843,39 @@ namespace mycv
 		}
 	}
 
+}
+
+#else
+
+// This translation unit was compiled without -mavx2: the "AVX2" entry
+// points forward to the SSE implementations and the dispatcher reports
+// AVX2 as unavailable, so behaviour is unchanged.
+namespace mycv
+{
+
+	bool cpuHasAVX2()
+	{
+		return false;
+	}
+
+	void SparseStereoBM::computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
+	{
+		computeSADvector_SSE(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+	}
+
+	void SparseStereoBM::computeSubpixelDisparity_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
+	{
+		computeSubpixelDisparity_SSE(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+	}
+
 	void SparseStereoBM::prefilterXSobel_AVX2(const cv::Mat& src, cv::Mat& dst, int ftzero)
 	{
-		prefilterXSobel(src, dst, ftzero);
+		prefilterXSobel_SSE(src, dst, ftzero);
 	}
 
 	void SparseStereoBM::sampleCorrelationSAD_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
 	{
-		sampleCorrelationSAD_SSE(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
+		sampleCorrelationSAD(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
 	}
 
 }

@@ -731,7 +731,7 @@ namespace mycv
 	{
 		if (!cpuHasAVX512())
 		{
-			sampleCorrelationSAD_SSE(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
+			sampleCorrelationSAD(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
 			return;
 		}
 
@@ -869,7 +869,7 @@ namespace mycv
 
 	void SparseStereoBM::sampleCorrelationSAD_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
 	{
-		sampleCorrelationSAD_SSE(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
+		sampleCorrelationSAD(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
 	}
 
 }

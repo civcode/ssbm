@@ -27,7 +27,7 @@
  *       - AVX2:       SparseStereoBM::computeSADvector_AVX2 / computeSubpixelDisparity_AVX2
  *       - AVX-512:    SparseStereoBM::computeSADvector_AVX512 / computeSubpixelDisparity_AVX512
  *     As a cross-check the public library entry points
- *     SparseStereoBM::sampleCorrelationSAD_SSE (runtime kernel dispatch) and
+ *     SparseStereoBM::sampleCorrelationSAD (runtime kernel dispatch) and
  *     SparseStereoBM::sampleCorrelationSAD_AVX512 are run as well.
  *  6. Draw the stereo pair as one image (LEFT = input, RIGHT = shifted) and
  *     draw a line between every detected keypoint and the corresponding
@@ -199,7 +199,7 @@ void computeSubpixelDisparity_scalar(const cv::Mat& img_l, const cv::Mat& img_r,
  * Per-keypoint SSBM sample-correlation matcher with the SAD / subpixel
  * kernel forced to a single implementation. Mirrors the per-keypoint logic of
  * the library's ComputeSampleCorrelation routine
- * (SparseStereoBM::sampleCorrelationSAD_SSE): disparity range from the left
+ * (SparseStereoBM::sampleCorrelationSAD): disparity range from the left
  * image border (rounded to a multiple of 16), SAD vector, local minima
  * search, uniqueness-ratio left-right consistency check and the 0.25-px
  * subpixel refinement.
@@ -536,8 +536,26 @@ int main(int argc, char** argv)
     {
         /* SSBM Sobel-based X-prefilter (threshold 31), as used by
          * SparseStereoBM::operator() with prefilter=1 */
-        SparseStereoBM::prefilterXSobel(src, left_match, 31);
-        SparseStereoBM::prefilterXSobel(right, right_match, 31);
+        if (cpuHasAVX512())
+        {
+            SparseStereoBM::prefilterXSobel_AVX512(src, left_match, 31);
+            SparseStereoBM::prefilterXSobel_AVX512(right, right_match, 31);
+        }
+        else if (cpuHasAVX2())
+        {
+            SparseStereoBM::prefilterXSobel_AVX2(src, left_match, 31);
+            SparseStereoBM::prefilterXSobel_AVX2(right, right_match, 31);
+        }
+        else if (cpuHasSSE2())
+        {
+            SparseStereoBM::prefilterXSobel_SSE(src, left_match, 31);
+            SparseStereoBM::prefilterXSobel_SSE(right, right_match, 31);
+        }
+        else
+        {
+            SparseStereoBM::prefilterXSobel(src, left_match, 31);
+            SparseStereoBM::prefilterXSobel(right, right_match, 31);
+        }
     }
     else
     {
@@ -617,9 +635,9 @@ int main(int argc, char** argv)
     {
         SparseStereoBM sbm(sad_ws, nDisparities, subpixel);
         auto runLibSse = [&](std::vector<float>& d) {
-            sbm.sampleCorrelationSAD_SSE(left_match, right_match, kpts, d, sad_ws, subpixel);
+            sbm.sampleCorrelationSAD(left_match, right_match, kpts, d, sad_ws, subpixel);
         };
-        results.push_back(benchmarkImpl("lib sampleCorrelationSAD_SSE",
+        results.push_back(benchmarkImpl("lib sampleCorrelationSAD",
                                         left_match, right_match, kpts,
                                         sad_ws, subpixel, nDisparities, ref_disp, ROUNDS, runLibSse));
         /* The _AVX512 entry point now carries its own runtime guard (it

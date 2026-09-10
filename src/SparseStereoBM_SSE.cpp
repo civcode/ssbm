@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <cpuid.h>
 #include <emmintrin.h>
 
 /* OpenCV 4 compatibility: CV_CAST_8U was removed in OpenCV 4.
@@ -58,6 +59,22 @@ namespace mycv
 			_mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 8), v2);
 			_mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 12), v3);
 		}
+	}
+
+	bool cpuHasSSE2()
+	{
+		static const bool has_sse2 = []() -> bool
+		{
+#if defined(__x86_64__) || defined(_M_X64)
+			return true;
+#else
+			unsigned int eax, ebx, ecx, edx;
+			__cpuid(1, eax, ebx, ecx, edx);
+			return (edx & (1u << 26)) != 0;
+#endif
+		}();
+
+		return has_sse2;
 	}
 
 #ifdef HAVE_TBB
@@ -416,7 +433,7 @@ namespace mycv
 		}
 	}
 
-	void SparseStereoBM::prefilterXSobel(const cv::Mat& src, cv::Mat& dst, int ftzero)
+	void SparseStereoBM::prefilterXSobel_SSE(const cv::Mat& src, cv::Mat& dst, int ftzero)
 	{
 		int x, y;
 		const int OFS = 256*4, TABSZ = OFS*2 + 256;
@@ -443,8 +460,7 @@ namespace mycv
 			dptr0[0] = dptr0[size.width-1] = dptr1[0] = dptr1[size.width-1] = val0;
 			x = 1;
 
-#if CV_SSE2
-			if (useSIMD)
+			if (useSIMD && cpuHasSSE2())
 			{
 				__m128i z = _mm_setzero_si128(), ftz = _mm_set1_epi16((short)ftzero),
 					ftz2 = _mm_set1_epi8(CV_CAST_8U(ftzero*2));
@@ -475,7 +491,6 @@ namespace mycv
 					_mm_storel_epi64((__m128i*)(dptr1 + x), _mm_unpackhi_epi64(v0, v0));
 				}
 			}
-#endif
 
 			for (; x < size.width-1; x++)
 			{
@@ -496,84 +511,5 @@ namespace mycv
 		}
 	}
 
-	void SparseStereoBM::sampleCorrelationSAD_SSE(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
-	{
-		const bool use_avx512 = cpuHasAVX512();
-		const bool use_avx2 = !use_avx512 && cpuHasAVX2();
-		const SadFn sad_kernel = use_avx512 ? &SparseStereoBM::computeSADvector_AVX512
-			: (use_avx2 ? &SparseStereoBM::computeSADvector_AVX2 : &SparseStereoBM::computeSADvector_SSE);
-		const SubpixelFn subpixel_kernel = use_avx512 ? &SparseStereoBM::computeSubpixelDisparity_AVX512
-			: (use_avx2 ? &SparseStereoBM::computeSubpixelDisparity_AVX2 : &SparseStereoBM::computeSubpixelDisparity_SSE);
-
-		const int wsh = SADWindowSize / 2;
-		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
-		const int dmax = (_nDisparities >> 4) << 4;
-		const int buf_size = (dmax > 0) ? dmax : 1;
-
-		disparity.clear();
-		disparity.resize(kpts.size());
-
-		std::vector<unsigned int> sad32(buf_size);
-		std::vector<unsigned short> sad16_scratch(buf_size);
-		std::vector<unsigned short> subpixel_scratch(7 * 8);
-
-		for (size_t idx = 0; idx < kpts.size(); idx++)
-		{
-			const int mrow = static_cast<int>(kpts[idx].pt.y);
-			const int i_feat = static_cast<int>(kpts[idx].pt.x);
-
-			int ndisp = (i_feat - wsh) >> 4;
-			int drange = ndisp << 4;
-			if (drange > dmax)
-			{
-				ndisp = dmax >> 4;
-				drange = dmax;
-			}
-			if (drange < 0)
-				drange = 0;
-
-			const int i_start = i_feat - drange + 1;
-			const int i_end = i_feat;
-
-			std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
-
-			if (drange > 0)
-			{
-				(sad_kernel)(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
-
-				int sad_min0, sad_min1, idx0, idx1;
-				findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &idx0, &idx1);
-
-				float dispval = static_cast<float>(drange - idx0 - 1);
-				float delta_rel = FLT_MAX;
-				if ((idx1 > -1) && (sad_min0 != 0))
-					delta_rel = static_cast<float>(sad_min1 - sad_min0) / sad_min0;
-
-				bool cons_check_passed = true;
-				if (delta_rel < UNIQUENESS_RATIO)
-				{
-					const int i_feat_rev = i_start + idx0;
-					int sad_min0_rev;
-
-					std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
-					(sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
-
-					findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
-					cons_check_passed = (idx0 == (drange - 1));
-				}
-				if (cons_check_passed)
-				{
-					if (subpixel_resolution)
-						(subpixel_kernel)(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
-
-					disparity[idx] = static_cast<float>(-dispval);
-				}
-				else
-					disparity[idx] = static_cast<float>(FLT_MAX);
-			}
-			else
-				disparity[idx] = static_cast<float>(FLT_MAX);
-		}
-	}
 
 }

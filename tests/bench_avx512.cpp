@@ -365,7 +365,7 @@ static void bench_prefilter(int iters, const cv::Mat& src)
 {
 	const int ftzero = 31; // value used by the matcher (operator())
 	cv::Mat da, db, dc;
-	SparseStereoBM::prefilterXSobel(src, da, ftzero);
+	SparseStereoBM::prefilterXSobel_SSE(src, da, ftzero);
 	SparseStereoBM::prefilterXSobel_AVX2(src, db, ftzero);
 	pref_fn(src, dc, ftzero);
 	const bool ok = da.size() == db.size() && da.size() == dc.size() &&
@@ -374,7 +374,7 @@ static void bench_prefilter(int iters, const cv::Mat& src)
 
 	// dst already has the right size/type, so dst.create() inside the kernel
 	// is a no-op after the first call (we time the filter, not the alloc).
-	Stats sa = time_fn(iters, [&] { SparseStereoBM::prefilterXSobel(src, da, ftzero); });
+	Stats sa = time_fn(iters, [&] { SparseStereoBM::prefilterXSobel_SSE(src, da, ftzero); });
 	Stats sb = time_fn(iters, [&] { SparseStereoBM::prefilterXSobel_AVX2(src, db, ftzero); });
 	Stats sc = time_fn(iters, [&] { pref_fn(src, dc, ftzero); });
 
@@ -386,7 +386,7 @@ static void bench_prefilter(int iters, const cv::Mat& src)
 
 // ----------------------------------------------------------------------------
 // 4. sampleCorrelationSAD: full matcher, SSE vs AVX512, all 1000 keypoints.
-// The public sampleCorrelationSAD_SSE() entry point auto-dispatches to the
+// The public sampleCorrelationSAD() entry point auto-dispatches to the
 // AVX512 kernels on AVX512 CPUs, so the benchmark temporarily overrides the
 // runtime CPUID checks to force the real SSE and AVX512 paths for a fair
 // comparison in one binary.
@@ -411,7 +411,7 @@ static void bench_pipeline(int iters, int sadws,
 			{
 				setenv("SSBM_FORCE_AVX2", "0", 1);
 				setenv("SSBM_FORCE_AVX512", "0", 1);
-				bm_sse.sampleCorrelationSAD_SSE(l, r, kpts, d_sse, sadws, sub != 0);
+				bm_sse.sampleCorrelationSAD(l, r, kpts, d_sse, sadws, sub != 0);
 			}
 			{
 				setenv("SSBM_FORCE_AVX2", "1", 1);
@@ -429,7 +429,7 @@ static void bench_pipeline(int iters, int sadws,
 			Stats sa = time_fn(iters, [&] {
 				setenv("SSBM_FORCE_AVX2", "0", 1);
 				setenv("SSBM_FORCE_AVX512", "0", 1);
-				bm_sse.sampleCorrelationSAD_SSE(l, r, kpts, d_sse, sadws, sub != 0);
+				bm_sse.sampleCorrelationSAD(l, r, kpts, d_sse, sadws, sub != 0);
 			});
 			Stats sc = time_fn(iters, [&] {
 				setenv("SSBM_FORCE_AVX2", "1", 1);

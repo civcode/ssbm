@@ -136,12 +136,12 @@ static void bench_prefilter(const cv::Mat& src)
 	printf("== prefilterXSobel (%dx%d, ftzero=31) ==\n", src.cols, src.rows);
 
 	cv::Mat da, db;
-	SparseStereoBM::prefilterXSobel(src, da, 31);
+	SparseStereoBM::prefilterXSobel_SSE(src, da, 31);
 	SparseStereoBM::prefilterXSobel_AVX2(src, db, 31);
 	const bool ok = da.size() == db.size() &&
 		std::memcmp(da.data, db.data, da.total() * da.elemSize()) == 0;
 
-	Stats sa = time_fn(300, [&] { SparseStereoBM::prefilterXSobel(src, da, 31); });
+	Stats sa = time_fn(300, [&] { SparseStereoBM::prefilterXSobel_SSE(src, da, 31); });
 	Stats sb = time_fn(300, [&] { SparseStereoBM::prefilterXSobel_AVX2(src, db, 31); });
 
 	char label[64];

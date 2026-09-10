@@ -183,7 +183,7 @@ AVX2's share is larger at bigger disparity ranges / image sizes).
    31) when prefilter mode is on;
 3. detects **Harris corners** (`cv::cornerHarris`, k=0.04, 10% of max);
 4. computes disparities with the **sample-correlation (SAD) matcher**, both
-   through the public `sampleCorrelationSAD_SSE` / `sampleCorrelationSAD_AVX512`
+   through the public `sampleCorrelationSAD` / `sampleCorrelationSAD_AVX512`
    entry points and with each kernel forced (sequential / SSE / AVX2 /
    AVX-512), then **compares the four implementations** (time, valid count,
    max absolute disparity difference vs the sequential reference — they are
@@ -213,7 +213,7 @@ validly, all four SIMD variants agree bit-exact, and the mean disparity is
 
 - **Prefilter ignored in the sequential build.** In `operator()`, the
   `#ifdef HAVE_TBB` branch passes the prefiltered images to
-  `sampleCorrelationSAD_SSE`, but the `#else` branch passes the raw images, so
+  `sampleCorrelationSAD`, but the `#else` branch passes the raw images, so
   the `prefilter` flag has no effect without TBB. Fixing it changes the
   sequential subpixel+prefilter results and would break the reference outputs,
   so it is left as a deliberate, separate change.
