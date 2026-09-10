@@ -412,8 +412,9 @@ namespace mycv
 
 	void SparseStereoBM::computeSubpixelDisparity(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
 	{
-		int max_ipl_ws; 
-		
+		(void)sad_min;
+		int max_ipl_ws;
+
 		/* find max interpolation window size */
 		int ipl_ws_vec[4] = {i_feat>>3,mrow>>3,(img_l.cols-i_feat-1)>>3,(img_l.rows-mrow-1)>>3};
 		max_ipl_ws = std::min(ipl_ws_vec[0],ipl_ws_vec[1]);
@@ -431,88 +432,145 @@ namespace mycv
 			 * allocation is needed here anymore; it is zeroed before use */
 			memset(sad16, 0, 7*8*sizeof(ushort));
 
-			// Lane index vector used to build the partial-chunk byte mask in
-			// the column loop below (ipl_ws is a multiple of 8, so the last
-			// 16-column chunk can be partial when ipl_ws = 8 or 24).
-			const __m128i lane_idx = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
+			const __m128i z = _mm_setzero_si128();
+			auto add_sad16 = [z](__m128i& acc, const __m128i sad) {
+				acc = _mm_add_epi16(acc, _mm_unpacklo_epi64(sad, z));
+				acc = _mm_add_epi16(acc, _mm_unpackhi_epi64(sad, z));
+			};
 
-			for(int m=mrow-wsh+1; m<=mrow+wsh; m++)		//rows
+			/* Hot path used by the matcher: ipl_ws is typically 32, so avoid the
+			 * generic masked d-loop and keep all 7 slot accumulators in registers
+			 * until the very end. */
+			if (ipl_ws == 32)
 			{
-				const uchar* ptr_l = img_l.ptr<uchar>(m);	//points to start of current img row
-				const uchar* ptr_r = img_r.ptr<uchar>(m); 
+				__m128i acc0 = z, acc1 = z, acc2 = z, acc3 = z, acc4 = z, acc5 = z, acc6 = z;
 
-				__m128i z = _mm_setzero_si128();
-				
-				for(int d=0; d<ipl_ws; d+=16)	//cols
+				for (int m = mrow - wsh + 1; m <= mrow + wsh; m++)
 				{
-					/* Partial-chunk mask: lanes beyond the window (ipl_ws = 8
-					 * or 24) must contribute exactly zero. Without this the
-					 * kernel accumulates 8 out-of-window columns, diverging
-					 * from the scalar reference (and reading past the row end
-					 * near the right image border). */
-					const int valid = std::min(16, ipl_ws - d);
-					const __m128i cmask = _mm_cmplt_epi8(lane_idx, _mm_set1_epi8((char)valid));
+					const uchar* ptr_l = img_l.ptr<uchar>(m);
+					const uchar* ptr_r = img_r.ptr<uchar>(m);
+					const int r_off = i_start - static_cast<int>(dispval);
 
-					__m128i v_l = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_l+i_start+d)), cmask);	//load feature data
+					const __m128i l0 = _mm_loadu_si128((const __m128i*)(ptr_l + i_start));
+					const __m128i l1 = _mm_loadu_si128((const __m128i*)(ptr_l + i_start + 16));
 
-					for(int n=-1; n<2; n++)	//left-right-middle
+					const __m128i rm10 = _mm_loadu_si128((const __m128i*)(ptr_r + r_off - 1));
+					const __m128i rm11 = _mm_loadu_si128((const __m128i*)(ptr_r + r_off + 15));
+					const __m128i r00  = _mm_loadu_si128((const __m128i*)(ptr_r + r_off));
+					const __m128i r01  = _mm_loadu_si128((const __m128i*)(ptr_r + r_off + 16));
+					const __m128i rp10 = _mm_loadu_si128((const __m128i*)(ptr_r + r_off + 1));
+					const __m128i rp11 = _mm_loadu_si128((const __m128i*)(ptr_r + r_off + 17));
+
+					const __m128i im10 = _mm_avg_epu8(rm10, r00);
+					const __m128i im11 = _mm_avg_epu8(rm11, r01);
+					const __m128i im1l0 = _mm_avg_epu8(rm10, im10);
+					const __m128i im1l1 = _mm_avg_epu8(rm11, im11);
+					const __m128i im1r0 = _mm_avg_epu8(r00, im10);
+					const __m128i im1r1 = _mm_avg_epu8(r01, im11);
+
+					const __m128i i000 = _mm_avg_epu8(r00, rp10);
+					const __m128i i001 = _mm_avg_epu8(r01, rp11);
+					const __m128i i00l0 = _mm_avg_epu8(r00, i000);
+					const __m128i i00l1 = _mm_avg_epu8(r01, i001);
+					const __m128i i00r0 = _mm_avg_epu8(rp10, i000);
+					const __m128i i00r1 = _mm_avg_epu8(rp11, i001);
+
+					add_sad16(acc0, _mm_sad_epu8(l0, im1l0));
+					add_sad16(acc0, _mm_sad_epu8(l1, im1l1));
+					add_sad16(acc1, _mm_sad_epu8(l0, im10));
+					add_sad16(acc1, _mm_sad_epu8(l1, im11));
+					add_sad16(acc2, _mm_sad_epu8(l0, im1r0));
+					add_sad16(acc2, _mm_sad_epu8(l1, im1r1));
+					add_sad16(acc3, _mm_sad_epu8(l0, i00l0));
+					add_sad16(acc3, _mm_sad_epu8(l1, i00l1));
+					add_sad16(acc4, _mm_sad_epu8(l0, i000));
+					add_sad16(acc4, _mm_sad_epu8(l1, i001));
+					add_sad16(acc5, _mm_sad_epu8(l0, i00r0));
+					add_sad16(acc5, _mm_sad_epu8(l1, i00r1));
+					add_sad16(acc6, _mm_sad_epu8(l0, r00));
+					add_sad16(acc6, _mm_sad_epu8(l1, r01));
+				}
+
+				_mm_storeu_si128((__m128i*)(sad16 + 8*0), acc0);
+				_mm_storeu_si128((__m128i*)(sad16 + 8*1), acc1);
+				_mm_storeu_si128((__m128i*)(sad16 + 8*2), acc2);
+				_mm_storeu_si128((__m128i*)(sad16 + 8*3), acc3);
+				_mm_storeu_si128((__m128i*)(sad16 + 8*4), acc4);
+				_mm_storeu_si128((__m128i*)(sad16 + 8*5), acc5);
+				_mm_storeu_si128((__m128i*)(sad16 + 8*6), acc6);
+			}
+			else
+			{
+				// Lane index vector used to build the partial-chunk byte mask in
+				// the column loop below (ipl_ws is a multiple of 8, so the last
+				// 16-column chunk can be partial when ipl_ws = 8 or 24).
+				const __m128i lane_idx = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15);
+
+				for(int m=mrow-wsh+1; m<=mrow+wsh; m++)		//rows
+				{
+					const uchar* ptr_l = img_l.ptr<uchar>(m);	//points to start of current img row
+					const uchar* ptr_r = img_r.ptr<uchar>(m);
+
+					for(int d=0; d<ipl_ws; d+=16)	//cols
 					{
-						__m128i ipl_v, ipl_vl, ipl_vr;
-						__m128i sad_epu8, sad_epu8l, sad_epu8r, sad_epu16, sad_epu16l, sad_epu16r;
-						if(n==1)
-						{/* no interpolation; take right image values directly */
-							ipl_v = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d)), cmask);
-							
-							sad_epu8   = _mm_sad_epu8(v_l,ipl_v);
-							sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
-							
-							sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpacklo_epi64(sad_epu8,z));
-							sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpackhi_epi64(sad_epu8,z));
+						/* Partial-chunk mask: lanes beyond the window (ipl_ws = 8
+						 * or 24) must contribute exactly zero. Without this the
+						 * kernel accumulates 8 out-of-window columns, diverging
+						 * from the scalar reference (and reading past the row end
+						 * near the right image border). */
+						const int valid = std::min(16, ipl_ws - d);
+						const __m128i cmask = _mm_cmplt_epi8(lane_idx, _mm_set1_epi8((char)valid));
 
-							_mm_store_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16);
+						__m128i v_l = _mm_and_si128(_mm_loadu_si128((const __m128i*)(ptr_l+i_start+d)), cmask);
 
-							
-						}else 
-						{/* interpolate values */
-							__m128i v1_r = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d)), cmask);
-							__m128i v2_r = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1)), cmask);
+						for(int n=-1; n<2; n++)	//left-right-middle
+						{
+							__m128i ipl_v, ipl_vl, ipl_vr;
+							__m128i sad_epu8, sad_epu8l, sad_epu8r, sad_epu16, sad_epu16l, sad_epu16r;
+							if(n==1)
+							{/* no interpolation; take right image values directly */
+								ipl_v = _mm_and_si128(_mm_loadu_si128((const __m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d)), cmask);
 
-							/* compute interpolated values; i.e. average */
-							ipl_v  = _mm_avg_epu8(v1_r,v2_r);
-							ipl_vl = _mm_avg_epu8(v1_r,ipl_v);
-							ipl_vr = _mm_avg_epu8(v2_r,ipl_v);
+								sad_epu8 = _mm_sad_epu8(v_l,ipl_v);
+								sad_epu16 = _mm_loadu_si128((const __m128i*)(sad16 + 8*(3*n+3)));
+								add_sad16(sad_epu16, sad_epu8);
+								_mm_storeu_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16);
+							}
+							else
+							{/* interpolate values */
+								__m128i v1_r = _mm_and_si128(_mm_loadu_si128((const __m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d)), cmask);
+								__m128i v2_r = _mm_and_si128(_mm_loadu_si128((const __m128i*)(ptr_r+i_start-static_cast<int>(dispval)+n+d+1)), cmask);
 
-							/* compute sad with interpolated values */
-							sad_epu8  = _mm_sad_epu8(v_l,ipl_v);
-							sad_epu8l = _mm_sad_epu8(v_l,ipl_vl);
-							sad_epu8r = _mm_sad_epu8(v_l,ipl_vr);
+								/* compute interpolated values; i.e. average */
+								ipl_v  = _mm_avg_epu8(v1_r,v2_r);
+								ipl_vl = _mm_avg_epu8(v1_r,ipl_v);
+								ipl_vr = _mm_avg_epu8(v2_r,ipl_v);
 
-							sad_epu16l = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
-							sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+4)));
-							sad_epu16r = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+5)));
+								/* compute sad with interpolated values */
+								sad_epu8  = _mm_sad_epu8(v_l,ipl_v);
+								sad_epu8l = _mm_sad_epu8(v_l,ipl_vl);
+								sad_epu8r = _mm_sad_epu8(v_l,ipl_vr);
 
-									
-							sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpacklo_epi64(sad_epu8,z));
-							sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpackhi_epi64(sad_epu8,z));
+								sad_epu16l = _mm_loadu_si128((const __m128i*)(sad16 + 8*(3*n+3)));
+								sad_epu16  = _mm_loadu_si128((const __m128i*)(sad16 + 8*(3*n+4)));
+								sad_epu16r = _mm_loadu_si128((const __m128i*)(sad16 + 8*(3*n+5)));
 
-							sad_epu16l = _mm_add_epi16(sad_epu16l, _mm_unpacklo_epi64(sad_epu8l,z));
-							sad_epu16l = _mm_add_epi16(sad_epu16l, _mm_unpackhi_epi64(sad_epu8l,z));
+								add_sad16(sad_epu16, sad_epu8);
+								add_sad16(sad_epu16l, sad_epu8l);
+								add_sad16(sad_epu16r, sad_epu8r);
 
-							sad_epu16r = _mm_add_epi16(sad_epu16r, _mm_unpacklo_epi64(sad_epu8r,z));
-							sad_epu16r = _mm_add_epi16(sad_epu16r, _mm_unpackhi_epi64(sad_epu8r,z));
-
-							_mm_store_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16l);
-							_mm_store_si128((__m128i*)(sad16 + 8*(3*n+4)), sad_epu16);
-							_mm_store_si128((__m128i*)(sad16 + 8*(3*n+5)), sad_epu16r);
-
+								_mm_storeu_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16l);
+								_mm_storeu_si128((__m128i*)(sad16 + 8*(3*n+4)), sad_epu16);
+								_mm_storeu_si128((__m128i*)(sad16 + 8*(3*n+5)), sad_epu16r);
+							}
 						}
 					}
-
 				}
 			}
+
 			/* sad16 holds the values of the sad with pixel-shift [-0.5|0.5|0]
 			 * at indices (8*i), i.e. [0,8,16] */
-			
+
 			/* find min sad and adjust disparity value */
 			int min_sad = sad16[8*6];	// sad at original disparity value
 			int min_idx = 6;

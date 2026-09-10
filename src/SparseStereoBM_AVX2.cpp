@@ -565,12 +565,12 @@ namespace mycv
 								ipl_v = _mm_and_si128(_mm_loadu_si128((__m128i*)(ptr_r+i_start-static_cast<int>(dispval)+d)), cmask);
 
 								sad_epu8   = _mm_sad_epu8(v_l,ipl_v);
-								sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
+								sad_epu16  = _mm_loadu_si128((const __m128i*)(sad16 + 8*(3*n+3)));
 
 								sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpacklo_epi64(sad_epu8,z));
 								sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpackhi_epi64(sad_epu8,z));
 
-								_mm_store_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16);
+								_mm_storeu_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16);
 
 							}else
 							{
@@ -585,9 +585,9 @@ namespace mycv
 								sad_epu8l = _mm_sad_epu8(v_l,ipl_vl);
 								sad_epu8r = _mm_sad_epu8(v_l,ipl_vr);
 
-								sad_epu16l = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+3)));
-								sad_epu16  = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+4)));
-								sad_epu16r = _mm_load_si128((__m128i*)(sad16 + 8*(3*n+5)));
+								sad_epu16l = _mm_loadu_si128((const __m128i*)(sad16 + 8*(3*n+3)));
+								sad_epu16  = _mm_loadu_si128((const __m128i*)(sad16 + 8*(3*n+4)));
+								sad_epu16r = _mm_loadu_si128((const __m128i*)(sad16 + 8*(3*n+5)));
 
 								sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpacklo_epi64(sad_epu8,z));
 								sad_epu16 = _mm_add_epi16(sad_epu16, _mm_unpackhi_epi64(sad_epu8,z));
@@ -598,9 +598,9 @@ namespace mycv
 								sad_epu16r = _mm_add_epi16(sad_epu16r, _mm_unpacklo_epi64(sad_epu8r,z));
 								sad_epu16r = _mm_add_epi16(sad_epu16r, _mm_unpackhi_epi64(sad_epu8r,z));
 
-								_mm_store_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16l);
-								_mm_store_si128((__m128i*)(sad16 + 8*(3*n+4)), sad_epu16);
-								_mm_store_si128((__m128i*)(sad16 + 8*(3*n+5)), sad_epu16r);
+								_mm_storeu_si128((__m128i*)(sad16 + 8*(3*n+3)), sad_epu16l);
+								_mm_storeu_si128((__m128i*)(sad16 + 8*(3*n+4)), sad_epu16);
+								_mm_storeu_si128((__m128i*)(sad16 + 8*(3*n+5)), sad_epu16r);
 							}
 						}
 					}
