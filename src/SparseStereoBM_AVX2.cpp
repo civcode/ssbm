@@ -41,13 +41,33 @@
 namespace mycv
 {
 
+	static bool parseBoolOverride(const char* env_name, bool default_value)
+	{
+		if (const char* value = std::getenv(env_name))
+		{
+			const std::string v = value;
+			if (v == "0" || v == "false" || v == "False" || v == "FALSE" ||
+			    v == "off" || v == "OFF" || v == "no" || v == "NO")
+				return false;
+			if (v == "1" || v == "true" || v == "True" || v == "TRUE" ||
+			    v == "on" || v == "ON" || v == "yes" || v == "YES")
+				return true;
+		}
+		return default_value;
+	}
+
 	//
 	// Returns true if the current CPU supports AVX2 and the OS provides
 	// 256-bit YMM register state (XSAVE). The result is computed once and
-	// cached.
+	// cached. A process-level override can be forced with
+	//   SSBM_FORCE_AVX2=0/1
+	// to compare the real back-end implementations in one binary.
 	//
 	bool cpuHasAVX2()
 	{
+		const char* force = std::getenv("SSBM_FORCE_AVX2");
+		if (force)
+			return parseBoolOverride("SSBM_FORCE_AVX2", false);
 		static const bool has_avx2 = []() -> bool
 		{
 			unsigned int eax, ebx, ecx, edx;

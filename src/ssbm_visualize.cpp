@@ -403,19 +403,35 @@ void drawTextOnBlack(cv::Mat& img, const std::string& text, cv::Point p,
 
 } // namespace
 
+static void print_usage(FILE* f, const char* prog)
+{
+    std::fprintf(f,
+                 "usage: %s [image] [shift_px] [out.png] [sub:0/1] [pre:0/1]\n"
+                 "          [nDisparities] [SADWindowSize] [show:0/1]\n"
+                 "  defaults: sample.jpg 8.25 ssbm_visualization.png 1 1 32 15 auto\n"
+                 "  show: 0 = never show, 1 = always show, omitted = show if DISPLAY is set\n"
+                 "  examples:\n"
+                 "    %s sample.jpg 8.25 out.png\n"
+                 "    %s sample.jpg 8.00 out.png\n"
+                 "    %s my.jpg 12.50 out.png 0 1 48 15 1\n",
+                 prog, prog, prog, prog);
+}
+
 int main(int argc, char** argv)
 {
-    auto fail = [](const std::string& msg) -> int
+    const char* prog = (argc > 0 && argv[0] && argv[0][0]) ? argv[0] : "ssbm_visualize";
+    auto fail = [prog](const std::string& msg) -> int
     {
         std::fprintf(stderr, "error: %s\n", msg.c_str());
-        std::fprintf(stderr,
-                     "usage: %s [image] [shift_px] [out.png] [sub:0/1] [pre:0/1]\n"
-                     "              [nDisparities] [SADWindowSize] [show:0/1]\n"
-                     "  defaults: sample.jpg 8.25 ssbm_visualization.png 1 1 32 15 auto\n"
-                     "  show: 0 = never show, 1 = always show, omitted = show if DISPLAY is set\n",
-                     "ssbm_visualize");
+        print_usage(stderr, prog);
         return 1;
     };
+
+    if (argc == 1)
+    {
+        print_usage(stdout, prog);
+        std::printf("\nno arguments given -> running with defaults\n\n");
+    }
 
     std::string image_path, out_path;
     double shift;

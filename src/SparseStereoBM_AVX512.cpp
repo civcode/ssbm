@@ -37,13 +37,34 @@ static inline __m128i hi128of(__m256i X){
 namespace mycv
 {
 
+	static bool parseBoolOverride(const char* env_name, bool default_value)
+	{
+		if (const char* value = std::getenv(env_name))
+		{
+			const std::string v = value;
+			if (v == "0" || v == "false" || v == "False" || v == "FALSE" ||
+			    v == "off" || v == "OFF" || v == "no" || v == "NO")
+				return false;
+			if (v == "1" || v == "true" || v == "True" || v == "TRUE" ||
+			    v == "on" || v == "ON" || v == "yes" || v == "YES")
+				return true;
+		}
+		return default_value;
+	}
+
 	//
 	// Returns true if the current CPU supports the AVX-512F/BW/VL subset
 	// used by this translation unit and the OS provides 512-bit ZMM
-	// register state (XSAVE). The result is computed once and cached.
+	// register state (XSAVE). The result is computed once and cached. A
+	// process-level override can be forced with
+	//   SSBM_FORCE_AVX512=0/1
+	// to compare the real back-end implementations in one binary.
 	//
 	bool cpuHasAVX512()
 	{
+		const char* force = std::getenv("SSBM_FORCE_AVX512");
+		if (force)
+			return parseBoolOverride("SSBM_FORCE_AVX512", false);
 		static const bool has_avx512 = []() -> bool
 		{
 			unsigned int eax, ebx, ecx, edx;
@@ -716,19 +737,12 @@ namespace mycv
 
 		int ndisp;
 		int mrow;
-		int h_shift;
 		int wsh = SADWindowSize/2;
 		int drange;
-
-		int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
-
+		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
 		int i_start;
 		int i_end;
 		int i_feat;
-
-		int lr_check_cnt = 0;
-		int loop_cnt = 0;
-		int missmatch_cnt = 0;
 
 		disparity.clear();
 		disparity.resize(kpts.size());
@@ -744,36 +758,30 @@ namespace mycv
 		std::vector<unsigned short> sad16_scratch(buf_size);
 		std::vector<unsigned short> subpixel_scratch(7*8);
 
-		for (int idx=0; idx<kpts.size(); idx++)
+		for (size_t idx = 0; idx < kpts.size(); idx++)
 		{ /* iterate over all keypoints */
-			loop_cnt++;
-
 			mrow = static_cast<int>(kpts[idx].pt.y);
 			i_feat = static_cast<int>(kpts[idx].pt.x);
 
-
 			ndisp = (i_feat-wsh) >> 4;  //divide by 16
-			drange = ndisp << 4;		//max possible range concerning left image border
+			drange = ndisp << 4;        //max possible range concerning left image border
 			if(drange > dmax)
 			{
-				ndisp = dmax>>4;		//defined number of disparity levels
-				drange = dmax;			//drange is min of (drange,dmax)
+				ndisp = dmax>>4;      //defined number of disparity levels
+				drange = dmax;        //drange is min of (drange,dmax)
 			}
 			if(drange < 0)
 			{
-				drange = 0;		//keypoint too close to the left image border
+				drange = 0;          //keypoint too close to the left image border
 			}
 
 			i_start = i_feat-drange+1;
 			i_end = i_feat;
 
-			h_shift = drange - 1;	//horizontal shift between pixels in left and right image
-
 			memset(sad32.data(), 0, drange*sizeof(unsigned int));
 
-			if(drange>0)
+			if(drange > 0)
 			{ /* start forward path of stereo matching */
-
 				SparseStereoBM::computeSADvector_AVX512(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
 				/* find local minima */
 				int sad_min0, sad_min1, idx0, idx1;
@@ -782,20 +790,18 @@ namespace mycv
 
 				float dispval = static_cast<float>(drange-idx0-1);
 
-				/* find relative difference between min and second smallest sad value	*/
-				/* decide if left-right consistency check should be performed			*/
-				float delta_rel = FLT_MAX; //static_cast<float>(INT_MAX);
-
-				if(idx1 > -1 & sad_min0 != 0)
+				/* find relative difference between min and second smallest sad value */
+				/* decide if left-right consistency check should be performed */
+				float delta_rel = FLT_MAX;
+				if ((idx1 > -1) && (sad_min0 != 0))
 				{ /* two local minima */
-					delta_rel =static_cast<float>(sad_min1-sad_min0)/sad_min0;
+					delta_rel = static_cast<float>(sad_min1-sad_min0)/sad_min0;
 				}
 
 				bool cons_check_passed = true;
-				if(delta_rel<UNIQUENESS_RATIO)
+				if(delta_rel < UNIQUENESS_RATIO)
 				{ /* left-right check should be performed */
-					lr_check_cnt++;
-					int i_feat_rev = i_start+idx0;
+					int i_feat_rev = i_start + idx0;
 					int sad_min0_rev;
 
 					memset(sad32.data(), 0, drange*sizeof(unsigned int));
@@ -803,33 +809,25 @@ namespace mycv
 
 					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
 
-					/* consistency check: sad_min0 of backward path must lie on left image feature point	*/
-					/* i.e. idx0 must be drange-1*/
-					if(idx0 == (drange-1))
-					{
-						cons_check_passed = true;
-					}else
-					{
-						cons_check_passed = false;
-					}
+					/* consistency check: sad_min0 of backward path must lie on left image feature point */
+					/* i.e. idx0 must be drange-1 */
+					cons_check_passed = (idx0 == (drange - 1));
 				}
 				if(cons_check_passed)
-				{/* left-right consistency check passed - subpixel precision could go here */
-
-					/* Subpixel precision by interpolation */
+				{ /* left-right consistency check passed - subpixel precision could go here */
 					if(subpixel_resolution)
 						SparseStereoBM::computeSubpixelDisparity_AVX512(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
 
 					disparity[idx] = static_cast<float>(-dispval);
-				}else
-				{/* left-right consistency check not passed - disparity is invalid */
-					disparity[idx] = static_cast<float>(FLT_MAX);
-					missmatch_cnt++;
 				}
-			}else
+				else
+				{ /* left-right consistency check not passed - disparity is invalid */
+					disparity[idx] = static_cast<float>(FLT_MAX);
+				}
+			}
+			else
 			{
 				disparity[idx] = static_cast<float>(FLT_MAX);
-				missmatch_cnt++;
 			}
 		}
 	}

@@ -17,7 +17,10 @@
 //   2. computeSubpixelDisparity SSE vs AVX2 vs AVX512, all 1000 keypoints,
 //                               ipl_ws=32 (clamped per keypoint); ndisp-
 //                               independent so measured once.
-//   3. prefilterXSobel          SSE vs AVX2 vs AVX512, one full 640x480 image.
+//   3. prefilterXSobel          SSE vs AVX2 vs AVX512, one full image per
+//                               size in the 320x240 / 640x480 / 1280x960 /
+//                               2560x1920 size sweep, plus the default 640x480
+//                               warmup case.
 //   4. sampleCorrelationSAD     SSE vs AVX512 (full matcher), all 1000
 //                               keypoints, subpixel on/off, ndisp 64..240.
 //                               On an AVX2+AVX512 CPU the SSE matcher already
@@ -108,6 +111,19 @@ static void makePair(int W, int H, unsigned seed, cv::Mat& left, cv::Mat& right)
 		cv::Mat block = left(cv::Rect(bx, by, bw, bh)).clone();
 		block.copyTo(right(cv::Rect(bx + dx, by, bw, bh)));
 	}
+}
+
+static cv::Mat makeGreyscale(int W, int H, unsigned seed)
+{
+	cv::Mat img(H, W, CV_8UC1);
+	Rng rng(seed);
+	for (int y = 0; y < H; y++)
+	{
+		uchar* p = img.ptr<uchar>(y);
+		for (int x = 0; x < W; x++)
+			p[x] = (uchar)(rng.next() >> 16);
+	}
+	return img;
 }
 
 // per-keypoint SAD parameters, exactly as derived in the matching body
@@ -370,13 +386,19 @@ static void bench_prefilter(int iters, const cv::Mat& src)
 
 // ----------------------------------------------------------------------------
 // 4. sampleCorrelationSAD: full matcher, SSE vs AVX512, all 1000 keypoints.
+// The public sampleCorrelationSAD_SSE() entry point auto-dispatches to the
+// AVX512 kernels on AVX512 CPUs, so the benchmark temporarily overrides the
+// runtime CPUID checks to force the real SSE and AVX512 paths for a fair
+// comparison in one binary.
 // ----------------------------------------------------------------------------
 static void bench_pipeline(int iters, int sadws,
                            const cv::Mat& l, const cv::Mat& r,
                            const std::vector<cv::KeyPoint>& kpts)
 {
 	printf("== sampleCorrelationSAD  (full matcher, all keypoints) ==\n");
-	printf("ndisp  subpx  SSE[ms]  AVX512[ms]  speedup  valid  bit-exact(disp)\n");
+	printf("note: force-dispatching the runtime AVX2/AVX512 checks to compare the real SSE vs AVX512 matcher back-ends in one binary\n");
+	printf("%-6s %-6s %-10s %-12s %-8s %-7s %s\n",
+	       "ndisp", "subpx", "SSE[ms]", "AVX512[ms]", "speedup", "valid", "bit-exact(disp)");
 
 	for (int ndisp = 64; ndisp <= 240; ndisp += 16)
 	{
@@ -386,11 +408,17 @@ static void bench_pipeline(int iters, int sadws,
 			SparseStereoBM bm_avx(sadws, ndisp, sub != 0);
 			std::vector<float> d_sse, d_avx;
 
-			// warmup (allocations / page faults)
-			bm_sse.sampleCorrelationSAD_SSE(l, r, kpts, d_sse, sadws, sub != 0);
-			bm_avx.sampleCorrelationSAD_AVX512(l, r, kpts, d_avx, sadws, sub != 0);
+			{
+				setenv("SSBM_FORCE_AVX2", "0", 1);
+				setenv("SSBM_FORCE_AVX512", "0", 1);
+				bm_sse.sampleCorrelationSAD_SSE(l, r, kpts, d_sse, sadws, sub != 0);
+			}
+			{
+				setenv("SSBM_FORCE_AVX2", "1", 1);
+				setenv("SSBM_FORCE_AVX512", "1", 1);
+				bm_avx.sampleCorrelationSAD_AVX512(l, r, kpts, d_avx, sadws, sub != 0);
+			}
 
-			// bit-exact disparity vectors
 			bool ok = d_sse.size() == d_avx.size();
 			if (ok)
 			{
@@ -398,14 +426,26 @@ static void bench_pipeline(int iters, int sadws,
 					if (d_sse[i] != d_avx[i]) { ok = false; break; }
 			}
 
-			Stats sa = time_fn(iters, [&] { bm_sse.sampleCorrelationSAD_SSE(l, r, kpts, d_sse, sadws, sub != 0); });
-			Stats sc = time_fn(iters, [&] { bm_avx.sampleCorrelationSAD_AVX512(l, r, kpts, d_avx, sadws, sub != 0); });
+			Stats sa = time_fn(iters, [&] {
+				setenv("SSBM_FORCE_AVX2", "0", 1);
+				setenv("SSBM_FORCE_AVX512", "0", 1);
+				bm_sse.sampleCorrelationSAD_SSE(l, r, kpts, d_sse, sadws, sub != 0);
+			});
+			Stats sc = time_fn(iters, [&] {
+				setenv("SSBM_FORCE_AVX2", "1", 1);
+				setenv("SSBM_FORCE_AVX512", "1", 1);
+				bm_avx.sampleCorrelationSAD_AVX512(l, r, kpts, d_avx, sadws, sub != 0);
+			});
 
-			int valid = 0; double dispsum = 0.0;
+			// restore the default runtime detection for the rest of the binary
+			unsetenv("SSBM_FORCE_AVX2");
+			unsetenv("SSBM_FORCE_AVX512");
+
+			int valid = 0;
 			for (float d : d_avx)
-				if (d < FLT_MAX) { valid++; dispsum += d; }
+				if (d < FLT_MAX) { valid++; }
 
-			printf("ndisp=%4d  sub=%d  %8.3f   %8.3f   %6.2fx   %5d  %s%s\n",
+			printf("%-6d %-6d %9.3f %12.3f %8.2fx %7d %s%s\n",
 			       ndisp, sub, sa.median, sc.median, sa.median / sc.median, valid,
 			       ok ? "yes" : "NO!", ok ? "" : "  *** MISMATCH ***");
 		}
@@ -459,6 +499,22 @@ int main(int argc, char** argv)
 	printf("\n");
 	bench_prefilter(iters, left);
 	printf("\n");
+
+	printf("== prefilterXSobel size sweep (SSE vs AVX2 vs AVX512) ==\n");
+	const std::vector<cv::Size> prefilter_sizes = {
+		cv::Size(320, 240),
+		cv::Size(640, 480),
+		cv::Size(1280, 960),
+		cv::Size(2560, 1920)
+	};
+	for (const cv::Size& sz : prefilter_sizes)
+	{
+		if (sz.width == W && sz.height == H)
+			continue;
+		cv::Mat src = makeGreyscale(sz.width, sz.height, (unsigned)(0x9E3779B9u ^ (sz.width << 16) ^ sz.height));
+		bench_prefilter(iters, src);
+		printf("\n");
+	}
 	bench_pipeline(iters, sadws, left, right, kpts);
 
 	// quick evaluation summary (the SAD kernel is the dominant, data-parallel
