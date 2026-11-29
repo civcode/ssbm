@@ -24,6 +24,18 @@ option(USE_AVX2 "Compile the AVX2 kernels (runtime dispatch selects them on AVX2
 # the AVX-512 TU is compiled without AVX-512 and its #else fallback forwards
 # everything to the AVX2/SSE implementations.
 option(USE_AVX512 "Compile the AVX-512 kernels (runtime dispatch selects them on AVX-512 CPUs)" ON)
+# Compile-time A/B control: no environment lookup or variant branch in the hot loop.
+set(SSBM_AVX512_SAD_VARIANT "FULL" CACHE STRING "AVX-512 SAD: LEGACY, TAILS or FULL")
+set_property(CACHE SSBM_AVX512_SAD_VARIANT PROPERTY STRINGS LEGACY TAILS FULL)
+if(SSBM_AVX512_SAD_VARIANT STREQUAL "LEGACY")
+    set(SSBM_AVX512_SAD_ID 0)
+elseif(SSBM_AVX512_SAD_VARIANT STREQUAL "TAILS")
+    set(SSBM_AVX512_SAD_ID 1)
+elseif(SSBM_AVX512_SAD_VARIANT STREQUAL "FULL")
+    set(SSBM_AVX512_SAD_ID 2)
+else()
+    message(FATAL_ERROR "Invalid SSBM_AVX512_SAD_VARIANT: ${SSBM_AVX512_SAD_VARIANT}")
+endif()
 option(BUILD_TESTING "Build the test executables" ON)
 
 # --- dependencies -------------------------------------------------------------
@@ -77,7 +89,7 @@ if(USE_AVX2)
 endif()
 if(USE_AVX512)
     # Same for the _AVX512 entry points.
-    target_compile_definitions(SparseStereoBM PUBLIC SSBM_USE_AVX512)
+    target_compile_definitions(SparseStereoBM PUBLIC SSBM_USE_AVX512 SSBM_AVX512_SAD_VARIANT=${SSBM_AVX512_SAD_ID})
 endif()
 if(MSVC)
     if(USE_AVX2)

@@ -135,6 +135,10 @@ so prefilter-only runs need a dummy first argument (`x pre`).
 
 The arguments are operation, backend, window, disparity range and passes. SAD uses the exact candidate range; matcher ranges are capped at that value (all generated keypoints have sufficient left margin). Sobel ignores window/range; subpixel ignores range except for workload placement. Alternate at least three fresh runs of each compared backend and report median and spread; a single timing is not proof of improvement. Unavailable backends exit with code 77 rather than reporting fallback timings under the requested name. Low-level ISA-specific functions require a successful corresponding `cpuHas*()` check before direct calls when compiled for that ISA; normal matcher dispatch handles detection. For invalid shifted subpixel footprints refinement is skipped, retaining integer disparity. This safety behavior can change legacy border outputs. Raw-image subpixel costs still wrap modulo 65536 pending a separate correctness change.
 
+### AVX-512 SAD optimization candidates
+
+Configure with `-DSSBM_AVX512_SAD_VARIANT=LEGACY|TAILS|FULL` in separate build directories (default `FULL`, pending workstation comparison). `LEGACY` retains the existing 64-wide and byte-wise disparity tail kernels; `TAILS` changes only 16/32/48 disparity remainder processing; `FULL` additionally uses register-resident 16-bit horizontal remainder accumulation and simplified widening for 64 disparities. All share the existing logical-row boundary guard. The benchmark prints the compiled variant ID. Compare identical commands and fresh alternating processes, including full-tile, tail-heavy and multi-chunk windows.
+
 ## Benchmarks (SSE vs AVX2)
 
 Results are reported in [`benchmarks/report.md`](benchmarks/report.md)

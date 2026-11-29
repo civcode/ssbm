@@ -17,6 +17,11 @@
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__)
 
 #include <immintrin.h>
+#include "SadAVX512.h"
+
+#ifndef SSBM_AVX512_SAD_VARIANT
+#define SSBM_AVX512_SAD_VARIANT 2
+#endif
 #include <cstring>
 #include <algorithm>
 
@@ -122,10 +127,22 @@ namespace mycv
 		CV_Assert(sad_ws <= 257);
 
 		const int m0 = mrow - wsh;
+#if SSBM_AVX512_SAD_VARIANT != 2
 		const int m1 = mrow + wsh;
+#endif
 		const int ref_x0 = i_start - wsh;
 		const int feat_x0 = ref_x0 + h_shift;
 
+#if SSBM_AVX512_SAD_VARIANT >= 1
+		const auto* feat0 = img_feat.ptr<uchar>(m0) + feat_x0;
+		const auto* ref0 = img_ref.ptr<uchar>(m0) + ref_x0;
+		const size_t fs = img_feat.step[0], rs = img_ref.step[0];
+#endif
+		int d = 0;
+#if SSBM_AVX512_SAD_VARIANT == 2
+		for (; d + 64 <= drange; d += 64)
+			detail::sadTile512<512>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#else
 		/*
 		* VDBPSADBW consumes four horizontal pixels at once.
 		*
@@ -159,8 +176,6 @@ namespace mycv
 		const size_t ref_step = img_ref.step[0];
 
 		const __m512i zero512 = _mm512_setzero_si512();
-
-		int d = 0;
 
 		/*
 		* Main AVX-512 path: 64 disparities.
@@ -258,6 +273,15 @@ namespace mycv
 			}
 		}
 
+#endif // legacy 64-wide body
+#if SSBM_AVX512_SAD_VARIANT >= 1
+		if (d + 32 <= drange) {
+			detail::sadTile512<256>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+			d += 32;
+		}
+		if (d < drange)
+			detail::sadTile512<128>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#else
 		/*
 		* drange is a multiple of 16.
 		*
@@ -292,6 +316,7 @@ namespace mycv
 
 			_mm512_storeu_si512((void*)(sad32 + d), acc);
 		}
+#endif // legacy disparity tail
 	}
 
 	//

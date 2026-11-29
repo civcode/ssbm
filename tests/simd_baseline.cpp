@@ -107,17 +107,23 @@ static void checkSub(const std::vector<Backend>& backends,const cv::Mat& a,const
 static void regression(const std::vector<Backend>& backends)
 {
     for(const auto& k:backends) std::printf("testing backend=%s\n",k.name);
-    for(int ws:{1,3,7,15,17,31,33,257}) {
+#ifdef SSBM_AVX512_SAD_VARIANT
+    std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
+#endif
+    for(int ws:{1,3,5,7,9,15,17,21,31,33,255,257}) {
         const int h=ws/2, H=ws+4, W=ws+160;
         for(int strided:{0,1}) {
             cv::Mat pa(H,W+(strided?13:0),CV_8UC1), pb(H,W+(strided?13:0),CV_8UC1);
             cv::Mat a=pa(cv::Rect(strided?3:0,0,W,H)), b=pb(cv::Rect(strided?5:0,0,W,H));
             for(int pattern:{0,1,2}) {
                 fill(a,b,pattern);
-                for(int range:{16,32,48,64,80,112,128}) {
-                    if(ws==257 && range!=16) continue;
+                for(int range:{16,32,48,64,80,96,112,128,144}) {
+                    if(ws>=255 && range!=16) continue;
                     // Main path at left boundary, with exact 16..128 candidates.
                     checkSad(backends,a,b,h,h,h+range-1,ws,range);
+                    // Exactly five spare readable bytes: last fast-path load
+                    // may end at the allocation boundary on the final row.
+                    checkSad(backends,a,b,H-h-1,W-h-range-5,W-h-6,ws,range);
                     // Last row and last logical pixel: catches hidden SIMD overreads.
                     int start=W-h-range;
                     checkSad(backends,a,b,H-h-1,start,start+range/2,ws,range);
@@ -215,6 +221,9 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
                 0
 #endif
     );
+#ifdef SSBM_AVX512_SAD_VARIANT
+    std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
+#endif
     std::uint64_t checksum=0;
     auto run=[&] {
         if(mode=="sad") {
