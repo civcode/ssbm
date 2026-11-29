@@ -22,7 +22,7 @@
 #include "SadSlidingPartial.h"
 #include "SadAvx2Exact.h"
 #ifndef SSBM_SAD_EXACT_AVX2
-#define SSBM_SAD_EXACT_AVX2 0
+#define SSBM_SAD_EXACT_AVX2 1
 #endif
 #ifndef SSBM_SAD_SLIDING_AVX2
 #define SSBM_SAD_SLIDING_AVX2 0

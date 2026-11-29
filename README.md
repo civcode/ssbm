@@ -158,7 +158,7 @@ For comparisons across ranges, append a common placement range to `simd_baseline
 
 ### Further AVX2 partial and AVX512 window tuning
 
-`SSBM_SAD_EXACT_AVX2` (OFF pending measurement) supersedes the eight-only sliding option when enabled. Counts 1..7 use fixed-length safe loads and stores, counts 9..15 use overlapping groups of eight (overlap results are identical). No extra readable bytes are assumed. `SSBM_SAD_FIXED512` (OFF pending measurement) specializes windows 15,17,21,31 in 16/32/64/128-wide SAD tiles, retaining generic implementations for other windows. Both preserve the full corrected matching contract; the earlier AVX512 sliding and wide-tile options remain ON. Compare independent controls before selecting defaults.
+`SSBM_SAD_EXACT_AVX2` (default ON) supersedes the eight-only sliding option when enabled. Counts 1..7 use fixed-length safe loads and stores, counts 9..15 use overlapping groups of eight (overlap results are identical). No extra readable bytes are assumed. `SSBM_SAD_FIXED512` (default OFF) specializes windows 15,17,21,31 in 16/32/64/128-wide SAD tiles, retaining generic implementations for other windows. Both preserve the full corrected matching contract; the earlier AVX512 sliding and wide-tile options remain ON. Defaults follow the workstation comparison in `.ai/reports/report-0006.md`.
 
 ### Subpixel and Sobel candidates
 
