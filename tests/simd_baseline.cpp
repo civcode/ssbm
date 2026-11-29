@@ -142,7 +142,7 @@ static void checkSobel(const std::vector<Backend>& backends,const cv::Mat& src,i
 
 static void printVariants()
 {
-    std::printf("subpixel_sse2_register=%d subpixel_avx2_register=%d subpixel_avx512_id=%d sobel_avx2_pack=%d sobel_avx512_narrow=%d\\n",
+    std::printf("subpixel_sse2_register=%d subpixel_avx2_register=%d subpixel_avx512_id=%d sobel_avx2_pack=%d sobel_avx512_narrow=%d\n",
         SSBM_SUBPIXEL_SSE2_REGISTER,SSBM_SUBPIXEL_AVX2_REGISTER,SSBM_SUBPIXEL_AVX512_ID,SSBM_SOBEL_AVX2_PACK,SSBM_SOBEL_AVX512_NARROW);
 }
 static void regression(const std::vector<Backend>& backends)
@@ -194,7 +194,14 @@ static void regression(const std::vector<Backend>& backends)
     cv::Mat interior(96,128,CV_8UC1), other(96,128,CV_8UC1);
     for(int pattern:{0,1,2}) {
         fill(interior,other,pattern);
-        for(int w:{8,16,24,32}) checkSub(backends,interior,other,48,64,w,8);
+        for(int w:{8,16,24,32}) {
+            checkSub(backends,interior,other,48,64,w,8);
+            // Shift the reference so its final interpolated neighbor is
+            // exactly the final logical byte. Partial windows must not
+            // require padding (legacy path uses the scalar boundary fallback).
+            const int edgeDisp=64-w/2+1+w-(other.cols-1);
+            checkSub(backends,interior,other,48,64,w,edgeDisp);
+        }
     }
     for(int w:{1,2,8,9,10,17,18,31,32,33,34,63,65,127,640}) {
         for(int h:{1,2,3,6,7}) {
