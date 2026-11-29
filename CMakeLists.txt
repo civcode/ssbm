@@ -125,6 +125,10 @@ target_link_libraries(ssbm_visualize PRIVATE SparseStereoBM)
 if(BUILD_TESTING)
     enable_testing()
 
+    add_executable(simd_baseline tests/simd_baseline.cpp)
+    target_link_libraries(simd_baseline PRIVATE SparseStereoBM)
+    add_test(NAME simd_baseline COMMAND simd_baseline)
+
     add_executable(test_sparse_stereo tests/test.cpp)
     target_link_libraries(test_sparse_stereo PRIVATE SparseStereoBM)
 

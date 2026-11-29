@@ -1,0 +1,249 @@
+// Independent kernel regression and single-backend replayable benchmark.
+// With no arguments: CTest regression. --bench mode backend window range passes:
+// each invocation times one backend; alternate fresh processes externally.
+#include "SparseStereoBM.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using mycv::SparseStereoBM;
+using Sad = void (*)(const cv::Mat&, const cv::Mat&, int, int, int, int, int, unsigned*, unsigned short*);
+using Sub = void (*)(const cv::Mat&, const cv::Mat&, int, int, int, unsigned, float&, unsigned short*);
+using Pref = void (*)(const cv::Mat&, cv::Mat&, int);
+struct Backend {
+    const char* name;
+    Sad sad; Sub sub; Pref pref;
+};
+static std::vector<Backend> available()
+{
+    std::vector<Backend> b{{"scalar", SparseStereoBM::computeSADvector, SparseStereoBM::computeSubpixelDisparity, SparseStereoBM::prefilterXSobel}};
+    if (mycv::cpuHasSSE2()) b.push_back({"sse2", SparseStereoBM::computeSADvector_SSE, SparseStereoBM::computeSubpixelDisparity_SSE, SparseStereoBM::prefilterXSobel_SSE});
+    if (mycv::cpuHasAVX2()) b.push_back({"avx2", SparseStereoBM::computeSADvector_AVX2, SparseStereoBM::computeSubpixelDisparity_AVX2, SparseStereoBM::prefilterXSobel_AVX2});
+    if (mycv::cpuHasAVX512()) b.push_back({"avx512", SparseStereoBM::computeSADvector_AVX512, SparseStereoBM::computeSubpixelDisparity_AVX512, SparseStereoBM::prefilterXSobel_AVX512});
+    return b;
+}
+static void require(bool ok, const std::string& msg)
+{
+    if (!ok) throw std::runtime_error(msg);
+}
+struct Rng {
+    std::uint32_t state = 987654321u;
+    unsigned next() { state = state * 1664525u + 1013904223u; return state >> 16; }
+};
+static void fill(cv::Mat& a, cv::Mat& b, int pattern)
+{
+    Rng rng;
+    for (int y=0; y<a.rows; ++y)
+        for (int x=0; x<a.cols; ++x) {
+            a.ptr<uchar>(y)[x] = pattern == 0 ? rng.next() & 255 : pattern == 1 ? 0 : 91;
+            b.ptr<uchar>(y)[x] = pattern == 0 ? rng.next() & 255 : pattern == 1 ? 255 : 91;
+        }
+}
+static std::vector<unsigned> sadOracle(const cv::Mat& feat, const cv::Mat& ref,
+                                      int y, int start, int center, int ws, int range)
+{
+    std::vector<unsigned> result(range);
+    const int h=ws/2;
+    for (int d=0; d<range; ++d)
+        for (int dy=-h; dy<=h; ++dy)
+            for (int dx=-h; dx<=h; ++dx)
+                result[d] += std::abs(int(feat.ptr<uchar>(y+dy)[center+dx]) -
+                                      int(ref.ptr<uchar>(y+dy)[start+d+dx]));
+    return result;
+}
+static void checkSad(const std::vector<Backend>& backends, const cv::Mat& a, const cv::Mat& b,
+                     int y, int start, int center, int ws, int range)
+{
+    const auto expect=sadOracle(a,b,y,start,center,ws,range);
+    for (const auto& k:backends) {
+        constexpr unsigned guard=0xdeadbeefu;
+        std::vector<unsigned> actual(range+2,guard);
+        std::vector<unsigned short> scratch(range,0xface);
+        k.sad(a,b,y,start,start+range-1,center,ws,actual.data()+1,scratch.data());
+        require(actual.front()==guard && actual.back()==guard, std::string(k.name)+" output guard");
+        for (int d=0; d<range; ++d)
+            require(actual[d+1]==expect[d],std::string(k.name)+" SAD ws="+std::to_string(ws)+" range="+std::to_string(range)+" d="+std::to_string(d)+" got="+std::to_string(actual[d+1])+" expected="+std::to_string(expect[d]));
+    }
+}
+static std::array<unsigned,7> subOracle(const cv::Mat& a,const cv::Mat& b,int y,int x,int w,int disp)
+{
+    std::array<unsigned,7> s{};
+    auto avg=[](int u,int v){return (u+v+1)/2;};
+    for(int dy=1-w/2;dy<=w/2;++dy)
+        for(int dx=1-w/2;dx<=w/2;++dx) {
+            int l=a.ptr<uchar>(y+dy)[x+dx];
+            const auto* r=b.ptr<uchar>(y+dy)+x+dx-disp;
+            int m=avg(r[-1],r[0]), p=avg(r[0],r[1]);
+            int v[7]={avg(r[-1],m),m,avg(r[0],m),avg(r[0],p),p,avg(r[1],p),r[0]};
+            for(int i=0;i<7;++i) s[i]+=std::abs(l-v[i]);
+        }
+    // Legacy API intentionally stores the costs modulo 2^16.
+    for(auto& v:s) v &= 65535u;
+    return s;
+}
+static void checkSub(const std::vector<Backend>& backends,const cv::Mat& a,const cv::Mat& b,int y,int x,int w,int disp)
+{
+    const auto s=subOracle(a,b,y,x,w,disp);
+    int best=6;
+    for(int i=0;i<6;++i) if(s[i]<s[best]) best=i;
+    const float expect=disp+(best<3?(3-best)*0.25f:best<6?-(best-2)*0.25f:0);
+    for(const auto& k:backends) {
+        std::array<unsigned short,56> scratch{};
+        float actual=float(disp);
+        k.sub(a,b,y,x,w,0,actual,scratch.data());
+        for(int i=0;i<7;++i)
+            require(scratch[8*i]==s[i],std::string(k.name)+" subpixel cost width="+std::to_string(w)+" slot="+std::to_string(i));
+        require(actual==expect,std::string(k.name)+" subpixel disparity");
+    }
+}
+static void regression(const std::vector<Backend>& backends)
+{
+    for(const auto& k:backends) std::printf("testing backend=%s\n",k.name);
+    for(int ws:{1,3,7,15,17,31,33,257}) {
+        const int h=ws/2, H=ws+4, W=ws+160;
+        for(int strided:{0,1}) {
+            cv::Mat pa(H,W+(strided?13:0),CV_8UC1), pb(H,W+(strided?13:0),CV_8UC1);
+            cv::Mat a=pa(cv::Rect(strided?3:0,0,W,H)), b=pb(cv::Rect(strided?5:0,0,W,H));
+            for(int pattern:{0,1,2}) {
+                fill(a,b,pattern);
+                for(int range:{16,32,48,64,80,112,128}) {
+                    if(ws==257 && range!=16) continue;
+                    // Main path at left boundary, with exact 16..128 candidates.
+                    checkSad(backends,a,b,h,h,h+range-1,ws,range);
+                    // Last row and last logical pixel: catches hidden SIMD overreads.
+                    int start=W-h-range;
+                    checkSad(backends,a,b,H-h-1,start,start+range/2,ws,range);
+                }
+            }
+        }
+    }
+    for(int w:{8,16,24,32}) {
+        int side=2*w+1;
+        for(int strided:{0,1}) {
+            cv::Mat pa(side,side+(strided?11:0),CV_8UC1), pb(side,side+(strided?11:0),CV_8UC1);
+            cv::Mat a=pa(cv::Rect(strided?1:0,0,side,side)), b=pb(cv::Rect(strided?3:0,0,side,side));
+            for(int pattern:{0,1,2}) {
+                fill(a,b,pattern);
+                checkSub(backends,a,b,w,w,w,0);
+                checkSub(backends,a,b,w,w,w,w/2);
+            }
+            for(const auto& k:backends) {
+                std::array<unsigned short,56> scratch{};
+                float disp=float(w+1);
+                k.sub(a,b,w,w,w,0,disp,scratch.data());
+                require(disp==float(w+1),std::string(k.name)+" unsafe right footprint must skip refinement");
+            }
+        }
+    }
+    cv::Mat a(40,160,CV_8UC1), b(40,160,CV_8UC1); fill(a,b,0);
+    for(const auto& k:backends) {
+        unsigned out[16]{}; unsigned short scratch[16]{};
+        bool rejected=false;
+        try { k.sad(a,b,20,10,25,25,259,out,scratch); } catch(const cv::Exception&) { rejected=true; }
+        require(rejected,std::string(k.name)+" invalid window was not rejected");
+    }
+    // Public matcher must reject keypoints whose integer SAD footprint is outside.
+    SparseStereoBM bm(15,64,false);
+    std::vector<cv::KeyPoint> pts{{0.f,20.f,1.f},{50.f,0.f,1.f},{159.f,20.f,1.f},{50.f,39.f,1.f}};
+    std::vector<float> d; bm(a,b,pts,d,0);
+    require(d.size()==pts.size(),"matcher output size");
+    for(float v:d) require(v==FLT_MAX,"invalid keypoint not rejected");
+    std::puts("SIMD regression passed (legacy subpixel wrapping preserved)");
+}
+
+static int bench(const std::vector<Backend>& backends,int argc,char** argv)
+{
+    if(argc!=7) throw std::runtime_error("usage: simd_baseline --bench sad|subpixel|sobel|matcher|matcher-sub scalar|sse2|avx2|avx512 window range passes");
+    std::string mode=argv[2], name=argv[3];
+    int ws=std::stoi(argv[4]), range=std::stoi(argv[5]), passes=std::stoi(argv[6]);
+    require(range>=16 && range<=256 && range%16==0 && passes>0 && passes<=10000,"invalid range/passes");
+    auto it=std::find_if(backends.begin(),backends.end(),[&](const Backend& k){return name==k.name;});
+    if(it==backends.end()) { std::fprintf(stderr,"SKIP: requested backend %s unavailable\n",name.c_str()); return 77; }
+    const Backend k=*it;
+    require(mode=="sad" || mode=="subpixel" || mode=="sobel" || mode=="matcher" || mode=="matcher-sub","invalid mode");
+    if(mode=="subpixel") require(ws>=8 && ws<=32 && ws%8==0,"invalid subpixel window");
+    else if(mode!="sobel") require(ws>0 && ws<=257 && ws%2==1,"invalid SAD window");
+    constexpr int W=640,H=480,N=1000;
+    cv::Mat a(H,W,CV_8UC1),b(H,W,CV_8UC1),filtered;
+    fill(a,b,0);
+    // Deterministic shifted region and independent background. Fixed across runs.
+    for(int y=0;y<H;++y)
+        for(int x=0;x<W-8;++x)
+            if((x/40+y/40)%3==0) b.ptr<uchar>(y)[x]=a.ptr<uchar>(y)[x+8];
+    const int margin=std::max(40,ws/2+1), xmin=range+margin;
+    require(xmin<W-margin && 2*margin<H,"workload too large");
+    std::vector<cv::KeyPoint> pts; pts.reserve(N);
+    Rng rng;
+    for(int i=0;i<N;++i) pts.emplace_back(float(xmin+rng.next()%(W-margin-xmin)),float(margin+rng.next()%(H-2*margin)),1.f);
+    std::vector<unsigned> sad(range);
+    std::vector<unsigned short> scratch(range);
+    std::array<unsigned short,56> sub{};
+    std::vector<float> disps;
+    const bool matcher=mode=="matcher" || mode=="matcher-sub";
+    SparseStereoBM bm(mode=="sad"||matcher?ws:15,range,mode=="matcher-sub");
+    if(matcher) {
+        require(name!="scalar","matcher does not expose a forced scalar backend");
+        // The selection is process-local and never enables unsupported ISA state.
+        setenv("SSBM_FORCE_AVX2",name=="avx2"?"1":"0",1);
+        setenv("SSBM_FORCE_AVX512",name=="avx512"?"1":"0",1);
+        const char* actual=mycv::cpuHasAVX512()?"avx512":mycv::cpuHasAVX2()?"avx2":mycv::cpuHasSSE2()?"sse2":"scalar";
+        require(name==actual,"matcher backend mismatch");
+    }
+    if(mode=="sad") {
+        auto p=pts[0].pt; int x=int(p.x),y=int(p.y);
+        checkSad({k},a,b,y,x-range+1,x,ws,range);
+    } else if(mode=="subpixel") {
+        auto p=pts[0].pt; checkSub({k},a,b,int(p.y),int(p.x),ws,8);
+    }
+    std::printf("mode=%s actual_backend=%s size=%dx%d points=%d window=%d exact_range=%d passes=%d seed=987654321 tbb=%d\n",mode.c_str(),k.name,W,H,N,ws,range,passes,
+#ifdef HAVE_TBB
+                1
+#else
+                0
+#endif
+    );
+    std::uint64_t checksum=0;
+    auto run=[&] {
+        if(mode=="sad") {
+            for(const auto& p:pts) {
+                int x=int(p.pt.x),y=int(p.pt.y);
+                k.sad(a,b,y,x-range+1,x,ws,sad.data(),scratch.data());
+                checksum+=sad[0]+sad[range-1];
+            }
+        } else if(mode=="subpixel") {
+            for(const auto& p:pts) {
+                float d=8; k.sub(a,b,int(p.pt.y),int(p.pt.x),ws,0,d,sub.data());
+                checksum+=sub[0]+sub[48]+static_cast<unsigned>(d*4);
+            }
+        } else if(mode=="sobel") {
+            k.pref(a,filtered,31); checksum+=filtered.ptr<uchar>(H/2)[W/2];
+        } else {
+            bm(a,b,pts,disps,0);
+            for(float d:disps) if(d<FLT_MAX) checksum+=1+static_cast<unsigned>(std::abs(d)*4);
+        }
+    };
+    run(); run(); checksum=0;
+    auto start=std::chrono::steady_clock::now();
+    for(int i=0;i<passes;++i) run();
+    double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/passes;
+    unsigned valid=0; for(float d:disps) if(d<FLT_MAX) ++valid;
+    std::printf("ms_per_pass=%.6f checksum=%llu valid=%u\n",ms,static_cast<unsigned long long>(checksum),valid);
+    return 0;
+}
+int main(int argc,char** argv)
+{
+    try {
+        auto backends=available();
+        if(argc==1) { regression(backends); return 0; }
+        if(std::string(argv[1])=="--bench") return bench(backends,argc,argv);
+        throw std::runtime_error("unknown arguments");
+    } catch(const std::exception& e) { std::fprintf(stderr,"FAIL: %s\n",e.what()); return 1; }
+}
