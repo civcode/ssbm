@@ -817,10 +817,6 @@ namespace mycv
 		}
 	}
 
-	//
-	// AVX-512 variant of sampleCorrelationSAD().
-	//
-
 }
 
 #else
@@ -830,9 +826,8 @@ namespace mycv
 // never routes to these entry points; the definitions below are only a
 // safety net so any direct call still resolves. The three kernels forward to
 // the AVX2 implementations (which themselves fall back to SSE when the AVX2
-// TU was built without -mavx2). sampleCorrelationSAD_AVX512 falls back to the
-// SSE matcher because there is no AVX2 matcher variant. Behaviour is
-// unchanged.
+// TU was built without -mavx2). The high-level matcher wrapper is now
+// defined in the baseline translation unit and dispatches safely.
 namespace mycv
 {
 

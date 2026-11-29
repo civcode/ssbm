@@ -8,8 +8,7 @@
 //
 // The AVX2 kernels are bit-exact with their SSE counterparts: they process
 // exactly the same pixel/disparity ranges, in the same order, with the same
-// saturating/rounding arithmetic. The prefilter SIMD kernel deliberately
-// keeps the SSE behaviour of reading the 4th Sobel row (srow3) as srow2.
+// saturating/rounding arithmetic and corrected fourth-row Sobel gradient.
 //
 #include "SparseStereoBM.h"
 #include "KernelBounds.h"

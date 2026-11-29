@@ -307,6 +307,12 @@ static void regression(const std::vector<Backend>& backends)
             SparseStereoBM bm(15,range,sub); std::vector<float> actual;
             const auto expected=ssbm_oracle::match(l,r,pts,15,range,sub);
             bm(l,r,pts,actual,0); require(actual==expected,"scratch boundary oracle");
+            // Explicit internal scalar path: scalar initializes its own SAD
+            // accumulator even when the caller skips redundant clearing.
+            actual.assign(pts.size(),FLT_MAX);
+            mycv::detail::matchRange(l,r,pts,actual,15,sub,range,0,pts.size(),
+                {&SparseStereoBM::computeSADvector,&SparseStereoBM::computeSubpixelDisparity});
+            require(actual==expected,"scalar scratch boundary oracle");
             bm.sampleCorrelationSAD_AVX2(l,r,pts,actual,15,sub);
             require(actual==expected,"AVX2 high-level direct/fallback oracle");
             bm.sampleCorrelationSAD_AVX512(l,r,pts,actual,15,sub);
