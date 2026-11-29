@@ -45,6 +45,7 @@ option(SSBM_FILTERED_SAD_AVX2 "Use bounded single-chunk AVX2 SAD on internal Sob
 option(SSBM_FILTERED_SAD_AVX512 "Use bounded single-chunk AVX512 SAD on internal Sobel images" OFF)
 option(SSBM_MATCHER_SCRATCH "Use private stack-first scratch and remove redundant SAD clears" OFF)
 option(SSBM_REVERSE_MINIMUM "Use equivalent strict final-candidate reverse reduction" ON)
+option(SSBM_MATCHER_PROFILE "Enable diagnostic sequential stage timers (not for performance comparisons)" OFF)
 option(SSBM_SUBPIXEL_SSE2_REGISTER "Use seven deferred-reduction SSE2 subpixel accumulators" ON)
 option(SSBM_SUBPIXEL_AVX2_REGISTER "Use seven deferred-reduction AVX2 subpixel accumulators" ON)
 set(SSBM_SUBPIXEL_AVX512_VARIANT "PAIR" CACHE STRING "AVX512 subpixel: LEGACY, REGISTER or PAIR")
@@ -93,6 +94,7 @@ target_compile_definitions(SparseStereoBM PUBLIC
     SSBM_FILTERED_SAD_AVX512=$<BOOL:${SSBM_FILTERED_SAD_AVX512}>
     SSBM_MATCHER_SCRATCH=$<BOOL:${SSBM_MATCHER_SCRATCH}>
     SSBM_REVERSE_MINIMUM=$<BOOL:${SSBM_REVERSE_MINIMUM}>
+    SSBM_MATCHER_PROFILE=$<BOOL:${SSBM_MATCHER_PROFILE}>
     SSBM_SUBPIXEL_SSE2_REGISTER=$<BOOL:${SSBM_SUBPIXEL_SSE2_REGISTER}>
     SSBM_SUBPIXEL_AVX2_REGISTER=$<BOOL:${SSBM_SUBPIXEL_AVX2_REGISTER}>
     SSBM_SUBPIXEL_AVX512_ID=${SSBM_SUBPIXEL_AVX512_ID}

@@ -174,6 +174,10 @@ The high-level AVX2/AVX512 direct matcher wrappers now execute capability checks
 
 For TBB benchmark builds, set `SSBM_BENCH_THREADS=1` (or 2, 4, 8) to cap TBB parallelism using global_control. The printed value is the concurrency limit, not an observed worker count. Existing default workload and timing remain unchanged when the variable is absent.
 
+### Optional software-timer diagnostics
+
+For stage attribution without privileged hardware counters, configure a separate sequential Release build with `-DSSBM_MATCHER_PROFILE=ON -DUSE_TBB=OFF` and run `SSBM_BENCH_PROFILE=1 ./simd_baseline --bench matcher-sub-pre avx512 15 120 50 128`. This diagnostic replays the same selected kernels and shared range loop, checks both the independent oracle and the public matcher, and reports prefilter, forward SAD/minima, reverse SAD/minimum and subpixel stage time and invocation counts. Warmups are excluded. Unassigned wall time includes scratch, clearing, geometry, dispatch, output processing and observer overhead. Empty-scope calibration is only a diagnostic; the short per-keypoint timers perturb execution, so compare against a normal uninstrumented build and do not treat stage times as exact production percentages. No TBB stage attribution, no privileged settings, no timing-based default selection using the diagnostic build. Default OFF compiles out timers and retains the original internal signature.
+
 ### Subpixel and Sobel candidates
 
 The subpixel register path accumulates seven costs independently, reduces only at the end, and writes the legacy modulo-65536 scratch format. Exact-width loads are used for 8/16/24/32-column windows. The AVX512 PAIR variant combines two rows in one ZMM register for widths 24/32. All current variants select using full-precision costs; legacy wide paths are replaced by the register implementation. Both Sobel packing variants use the corrected fourth-row gradient and preserve scalar tail coverage.

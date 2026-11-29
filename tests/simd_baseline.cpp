@@ -455,6 +455,15 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     const bool matcher=mode=="matcher" || mode=="matcher-sub" || mode=="matcher-pre" || mode=="matcher-sub-pre";
     const bool subMode=mode=="matcher-sub" || mode=="matcher-sub-pre";
     const bool preMode=mode=="matcher-pre" || mode=="matcher-sub-pre";
+    const char* profileEnv=std::getenv("SSBM_BENCH_PROFILE");
+    const bool profileRequested=profileEnv && std::strcmp(profileEnv,"1")==0;
+#if SSBM_MATCHER_PROFILE && !defined(HAVE_TBB)
+    require(!profileRequested || matcher,"profile requires a matcher benchmark mode");
+    mycv::detail::ProfileData profile;
+#else
+    require(!profileRequested,"profile requires SSBM_MATCHER_PROFILE=ON and USE_TBB=OFF");
+#endif
+    std::printf("matcher_profile_build=%d profile_requested=%d\n",SSBM_MATCHER_PROFILE,int(profileRequested));
     require(sadMode || mode=="subpixel" || mode=="sobel" || matcher,"invalid mode");
     if(mode=="subpixel") require(ws>=8 && ws<=32 && ws%8==0,"invalid subpixel window");
     else if(mode!="sobel") require(ws>0 && ws<=257 && ws%2==1,"invalid SAD window");
@@ -545,11 +554,30 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
         } else if(mode=="sobel") {
             k.pref(a,filtered,31);
         } else {
-            bm(a,b,pts,disps,preMode);
+#if SSBM_MATCHER_PROFILE && !defined(HAVE_TBB)
+            if(profileRequested) {
+                // Same selected kernels and shared range loop as operator().
+                // Sequential diagnostic replay only; no public API or TBB timers.
+                cv::Mat left=a,right=b;
+                if(preMode) {
+                    mycv::detail::StageTimer timer(&profile,mycv::detail::ProfileStage::Prefilter);
+                    cv::Mat fl,fr;
+                    k.pref(a,fl,31); k.pref(b,fr,31);
+                    left=fl; right=fr;
+                }
+                const auto kernels=mycv::detail::selectMatcherKernels(preMode,ws);
+                disps.clear(); disps.resize(pts.size());
+                mycv::detail::matchRange(left,right,pts,disps,ws,subMode,range,0,pts.size(),kernels,&profile);
+            } else
+#endif
+                bm(a,b,pts,disps,preMode);
             for(float d:disps) if(d<FLT_MAX) checksum+=1+static_cast<unsigned>(std::abs(d)*4);
         }
     };
     run(); run(); checksum=0;
+#if SSBM_MATCHER_PROFILE && !defined(HAVE_TBB)
+    profile={}; // exclude warmups
+#endif
     auto start=std::chrono::steady_clock::now();
     for(int i=0;i<passes;++i) run();
     double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/passes;
@@ -567,6 +595,40 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
         const auto r=preMode?ssbm_oracle::prefilter(b):b;
         const auto expected=ssbm_oracle::match(l,r,pts,ws,range,subMode,&counts);
         require(disps==expected,"benchmark matcher independent oracle");
+#if SSBM_MATCHER_PROFILE && !defined(HAVE_TBB)
+        if(profileRequested) {
+            using namespace mycv::detail;
+            std::vector<float> regular;
+            bm(a,b,pts,regular,preMode);
+            require(regular==disps,"profile replay must equal public matcher");
+            const auto calls=[&](ProfileStage stage){return profile.at(stage).calls;};
+            require(calls(ProfileStage::ForwardSad)==std::uint64_t(passes)*counts.searched,"profile forward count");
+            require(calls(ProfileStage::ForwardMinimum)==calls(ProfileStage::ForwardSad),"profile forward minimum count");
+            require(calls(ProfileStage::ReverseSad)==std::uint64_t(passes)*counts.reverse,"profile reverse count");
+            require(calls(ProfileStage::ReverseMinimum)==calls(ProfileStage::ReverseSad),"profile reverse minimum count");
+            require(calls(ProfileStage::Prefilter)==(preMode?std::uint64_t(passes):0),"profile prefilter count");
+            require(calls(ProfileStage::Subpixel)==(subMode?std::uint64_t(passes)*valid:0),"profile subpixel count");
+            const char* stages[]={"prefilter","forward_sad","forward_minimum","reverse_sad","reverse_minimum","subpixel"};
+            double sum=0.0;
+            for(std::size_t i=0;i<profile.samples.size();++i) {
+                const auto& q=profile.samples[i];
+                const double stageMs=double(q.nanoseconds)/1e6/passes;
+                sum+=stageMs;
+                std::printf("profile_stage=%s ms_per_pass=%.6f calls_per_pass=%.3f\n",
+                    stages[i],stageMs,double(q.calls)/passes);
+            }
+            // Empty scope calibration reports the observer cost, not a
+            // correction to subtract blindly from the measured stages.
+            constexpr int calibrationCalls=100000;
+            ProfileData calibration;
+            const auto begin=std::chrono::steady_clock::now();
+            for(int i=0;i<calibrationCalls;++i) { StageTimer timer(&calibration,ProfileStage::ForwardSad); }
+            const auto wall=std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-begin).count();
+            std::printf("profile_sum_ms=%.6f unassigned_wall_ms=%.6f empty_scope_wall_ns=%.2f empty_scope_measured_ns=%.2f\n",
+                sum,ms-sum,wall/calibrationCalls,
+                double(calibration.at(ProfileStage::ForwardSad).nanoseconds)/calibrationCalls);
+        }
+#endif
         std::printf("oracle_searched=%u oracle_no_minimum=%u oracle_reverse=%u oracle_reverse_rejected=%u\n",
                     counts.searched,counts.noMinimum,counts.reverse,counts.rejectedReverse);
     }

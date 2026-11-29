@@ -221,7 +221,11 @@ namespace mycv
 
 	void detail::matchRange(const cv::Mat& img_l,const cv::Mat& img_r,const std::vector<cv::KeyPoint>& kpts,
 		std::vector<float>& disparity,int SADWindowSize,bool subpixel_resolution,int dmax,
-		std::size_t begin,std::size_t end,MatcherKernels kernels)
+		std::size_t begin,std::size_t end,MatcherKernels kernels
+#if SSBM_MATCHER_PROFILE
+		,ProfileData* profile
+#endif
+		)
 	{
 		const auto sad_kernel=kernels.sad;
 		const auto subpixel_kernel=kernels.sub;
@@ -262,10 +266,20 @@ namespace mycv
 
 			if (drange > 0)
 			{
-				(*sad_kernel)(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16);
+				{
+#if SSBM_MATCHER_PROFILE
+					detail::StageTimer timer(profile,detail::ProfileStage::ForwardSad);
+#endif
+					(*sad_kernel)(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16);
+				}
 
 				int sad_min0, sad_min1, back_idx0, idx1;
-				SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
+				{
+#if SSBM_MATCHER_PROFILE
+					detail::StageTimer timer(profile,detail::ProfileStage::ForwardMinimum);
+#endif
+					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
+				}
 				if (back_idx0 < 0) { disparity[idx] = FLT_MAX; continue; }
 
 				float dispval = static_cast<float>(drange - back_idx0 - 1);
@@ -277,23 +291,38 @@ namespace mycv
 #if !SSBM_MATCHER_SCRATCH
 					if (drange>0) std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
 #endif
-					(*sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16);
-
-#if SSBM_REVERSE_MINIMUM
-					is_consistency_check_passed=detail::reverseLastWins(sad32.data(),drange);
-					// Preserve the shared matcher's previous sad_min argument
-					// on success, even though all refiners currently ignore it.
-					if (is_consistency_check_passed) sad_min0=static_cast<int>(sad32.data()[drange-1]);
-#else
-					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
-					is_consistency_check_passed = (back_idx0 == (drange - 1));
+						{
+#if SSBM_MATCHER_PROFILE
+						detail::StageTimer timer(profile,detail::ProfileStage::ReverseSad);
 #endif
+					(*sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16);
+					}
+
+					{
+#if SSBM_MATCHER_PROFILE
+						detail::StageTimer timer(profile,detail::ProfileStage::ReverseMinimum);
+#endif
+#if SSBM_REVERSE_MINIMUM
+						is_consistency_check_passed=detail::reverseLastWins(sad32.data(),drange);
+						// Preserve the shared matcher's previous sad_min argument
+						// on success, even though all refiners currently ignore it.
+						if (is_consistency_check_passed) sad_min0=static_cast<int>(sad32.data()[drange-1]);
+#else
+						SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
+						is_consistency_check_passed = (back_idx0 == (drange - 1));
+#endif
+					}
 				}
 
 				if (is_consistency_check_passed)
 				{
 					if (subpixel_resolution)
+					{
+#if SSBM_MATCHER_PROFILE
+						detail::StageTimer timer(profile,detail::ProfileStage::Subpixel);
+#endif
 						(*subpixel_kernel)(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
+					}
 					disparity[idx] = static_cast<float>(-dispval);
 				}
 				else

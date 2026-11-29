@@ -1,5 +1,11 @@
 #pragma once
 #include "SparseStereoBM.h"
+#ifndef SSBM_MATCHER_PROFILE
+#define SSBM_MATCHER_PROFILE 0
+#endif
+#if SSBM_MATCHER_PROFILE
+#include "MatcherProfile.h"
+#endif
 #ifndef SSBM_MATCHER_SCRATCH
 #define SSBM_MATCHER_SCRATCH 0
 #endif
@@ -31,5 +37,9 @@ void filteredSadAvx512(const cv::Mat&, const cv::Mat&, int,int,int,int,int,unsig
 MatcherKernels selectMatcherKernels(bool trustedFiltered,int ws);
 void matchRange(const cv::Mat& l,const cv::Mat& r,const std::vector<cv::KeyPoint>& pts,
                 std::vector<float>& disparity,int ws,bool sub,int ndisp,
-                std::size_t begin,std::size_t end,MatcherKernels kernels);
+                std::size_t begin,std::size_t end,MatcherKernels kernels
+#if SSBM_MATCHER_PROFILE
+                ,ProfileData* profile=nullptr
+#endif
+                );
 } }
