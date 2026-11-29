@@ -137,7 +137,7 @@ The arguments are operation, backend, window, disparity range and passes. SAD us
 
 ### AVX-512 SAD optimization candidates
 
-Configure with `-DSSBM_AVX512_SAD_VARIANT=LEGACY|TAILS|FULL` in separate build directories (default `FULL`, pending workstation comparison). `LEGACY` retains the existing 64-wide and byte-wise disparity tail kernels; `TAILS` changes only 16/32/48 disparity remainder processing; `FULL` additionally uses register-resident 16-bit horizontal remainder accumulation and simplified widening for 64 disparities. All share the existing logical-row boundary guard. The benchmark prints the compiled variant ID. Compare identical commands and fresh alternating processes, including full-tile, tail-heavy and multi-chunk windows.
+Configure with `-DSSBM_AVX512_SAD_VARIANT=LEGACY|TAILS|FULL` in separate build directories (default `FULL`, selected from the workstation comparison in `.ai/reports/report-0002.md`). `LEGACY` retains the existing 64-wide and byte-wise disparity tail kernels; `TAILS` changes only 16/32/48 disparity remainder processing; `FULL` additionally uses register-resident 16-bit horizontal remainder accumulation and simplified widening for 64 disparities. All share the existing logical-row boundary guard. The benchmark prints the compiled variant ID. Compare identical commands and fresh alternating processes, including full-tile, tail-heavy and multi-chunk windows.
 
 ## Benchmarks (SSE vs AVX2)
 
