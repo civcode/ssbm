@@ -261,7 +261,16 @@ static void checkFiltered(const std::vector<Backend>& backends)
         const auto raw=mycv::detail::selectMatcherKernels(false,ws);
         require(raw.sad==backends.back().sad,"raw kernel provenance");
         const auto trusted=mycv::detail::selectMatcherKernels(true,ws);
-        if(ws<=15 || ws>31) require(trusted.sad==raw.sad,"bounded window exclusion");
+        Sad expected=raw.sad;
+        if(ws>15 && ws<=31) {
+#if SSBM_FILTERED_SAD_AVX2 && defined(SSBM_USE_AVX2)
+            if(std::strcmp(backends.back().name,"avx2")==0) expected=&mycv::detail::filteredSadAvx2;
+#endif
+#if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512) && SSBM_AVX512_SAD_VARIANT == 2 && !SSBM_SAD_FIXED512
+            if(std::strcmp(backends.back().name,"avx512")==0) expected=&mycv::detail::filteredSadAvx512;
+#endif
+        }
+        require(trusted.sad==expected,"bounded selector provenance");
     }
 }
 static void regression(const std::vector<Backend>& backends)
@@ -429,7 +438,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
             if(name=="avx2") k.sad=&mycv::detail::filteredSadAvx2;
 #endif
 #if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512)
-            if(name=="avx512") k.sad=&mycv::detail::filteredSadAvx512;
+            if(name=="avx512" && SSBM_AVX512_SAD_VARIANT==2 && !SSBM_SAD_FIXED512) k.sad=&mycv::detail::filteredSadAvx512;
 #endif
         }
     }
@@ -451,6 +460,18 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
 #endif
     printVariants();
     std::printf("placement_range=%d\n",placement);
+    if(sadMode || matcher) {
+        const auto selected=matcher?mycv::detail::selectMatcherKernels(preMode,ws).sad:k.sad;
+        bool bounded=false;
+#if SSBM_FILTERED_SAD_AVX2 && defined(SSBM_USE_AVX2)
+        bounded |= selected==&mycv::detail::filteredSadAvx2;
+#endif
+#if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512)
+        bounded |= selected==&mycv::detail::filteredSadAvx512;
+#endif
+        (void)selected;
+        std::printf("bounded_sad_selected=%d (entry selection; edge/partial fallback possible)\n",int(bounded));
+    }
     if(mode=="sobel") checkSobel({k},a,31);
     std::uint64_t checksum=0;
     auto run=[&] {

@@ -207,7 +207,7 @@ namespace mycv
 		// Only operator() may grant this guarantee, after generating BOTH images
 		// with the fixed cap 31. Never infer it from user-provided cv::Mat data.
 		if (trustedFiltered && ws>15 && ws<=31) {
-#if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512)
+#if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512) && SSBM_AVX512_SAD_VARIANT == 2 && !SSBM_SAD_FIXED512
 			if (has_avx512) sad_kernel=&detail::filteredSadAvx512;
 #endif
 #if SSBM_FILTERED_SAD_AVX2 && defined(SSBM_USE_AVX2)
