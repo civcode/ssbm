@@ -133,6 +133,7 @@ namespace mycv
 		const int disp = static_cast<int>(dispval);
 
 		std::memset(sad16, 0, 7 * 8 * sizeof(ushort));
+    unsigned costs[7] = {};
 
 		for (int m = mrow - wsh + 1; m <= mrow + wsh; m++)
 		{
@@ -146,30 +147,31 @@ namespace mycv
 				{
 					const int a = ptr_r[r0 - 1], b = ptr_r[r0];
 					const int ipl = avg8(a, b);
-					sad16[8 * 0] += static_cast<unsigned short>(std::abs(fv - avg8(a, ipl)));
-					sad16[8 * 1] += static_cast<unsigned short>(std::abs(fv - ipl));
-					sad16[8 * 2] += static_cast<unsigned short>(std::abs(fv - avg8(b, ipl)));
+					costs[0] += static_cast<unsigned int>(std::abs(fv - avg8(a, ipl)));
+					costs[1] += static_cast<unsigned int>(std::abs(fv - ipl));
+					costs[2] += static_cast<unsigned int>(std::abs(fv - avg8(b, ipl)));
 				}
 				{
 					const int a = ptr_r[r0], b = ptr_r[r0 + 1];
 					const int ipl = avg8(a, b);
-					sad16[8 * 3] += static_cast<unsigned short>(std::abs(fv - avg8(a, ipl)));
-					sad16[8 * 4] += static_cast<unsigned short>(std::abs(fv - ipl));
-					sad16[8 * 5] += static_cast<unsigned short>(std::abs(fv - avg8(b, ipl)));
+					costs[3] += static_cast<unsigned int>(std::abs(fv - avg8(a, ipl)));
+					costs[4] += static_cast<unsigned int>(std::abs(fv - ipl));
+					costs[5] += static_cast<unsigned int>(std::abs(fv - avg8(b, ipl)));
 				}
 				{
-					sad16[8 * 6] += static_cast<unsigned short>(std::abs(fv - ptr_r[r0]));
+					costs[6] += static_cast<unsigned int>(std::abs(fv - ptr_r[r0]));
 				}
 			}
 		}
 
-		int min_sad = sad16[8 * 6];
+		for (int i=0; i<7; ++i) sad16[8*i] = static_cast<unsigned short>(costs[i]);
+    unsigned min_sad = costs[6];
 		int min_idx = 6;
 		for (int i = 0; i < 6; i++)
 		{
-			if (sad16[8 * i] < min_sad)
+			if (costs[i] < min_sad)
 			{
-				min_sad = sad16[8 * i];
+				min_sad = costs[i];
 				min_idx = i;
 			}
 		}

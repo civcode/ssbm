@@ -85,8 +85,6 @@ static std::array<unsigned,7> subOracle(const cv::Mat& a,const cv::Mat& b,int y,
             int v[7]={avg(r[-1],m),m,avg(r[0],m),avg(r[0],p),p,avg(r[1],p),r[0]};
             for(int i=0;i<7;++i) s[i]+=std::abs(l-v[i]);
         }
-    // Legacy API intentionally stores the costs modulo 2^16.
-    for(auto& v:s) v &= 65535u;
     return s;
 }
 static void checkSub(const std::vector<Backend>& backends,const cv::Mat& a,const cv::Mat& b,int y,int x,int w,int disp)
@@ -104,7 +102,7 @@ static void checkSub(const std::vector<Backend>& backends,const cv::Mat& a,const
         require(guard.front()==0xface && guard.back()==0xface,std::string(k.name)+" subpixel output guard");
         for(int i=0;i<56;++i) if(i%8) require(scratch[i]==0,std::string(k.name)+" subpixel scratch layout");
         for(int i=0;i<7;++i)
-            require(scratch[8*i]==s[i],std::string(k.name)+" subpixel cost width="+std::to_string(w)+" slot="+std::to_string(i));
+            require(scratch[8*i]==static_cast<unsigned short>(s[i]),std::string(k.name)+" subpixel cost width="+std::to_string(w)+" slot="+std::to_string(i));
         require(actual==expect,std::string(k.name)+" subpixel disparity");
     }
 }
@@ -213,6 +211,11 @@ static void regression(const std::vector<Backend>& backends)
             }
         }
     }
+    // All seven costs can exceed 65535; a modulo minimum must not win.
+    interior.setTo(cv::Scalar(0));
+    for(int y=0;y<other.rows;++y) for(int x=0;x<other.cols;++x)
+        other.ptr<uchar>(y)[x]=static_cast<uchar>(180+(x*19+y*7)%76);
+    for(int w:{24,32}) checkSub(backends,interior,other,48,64,w,8);
     cv::Mat a(40,160,CV_8UC1), b(40,160,CV_8UC1); fill(a,b,0);
     for(const auto& k:backends) {
         unsigned out[16]{}; unsigned short scratch[16]{};
@@ -226,7 +229,7 @@ static void regression(const std::vector<Backend>& backends)
     std::vector<float> d; bm(a,b,pts,d,0);
     require(d.size()==pts.size(),"matcher output size");
     for(float v:d) require(v==FLT_MAX,"invalid keypoint not rejected");
-    std::puts("SIMD regression passed (legacy subpixel wrapping preserved)");
+    std::puts("SIMD regression passed (full-precision subpixel selection)");
 }
 
 static int bench(const std::vector<Backend>& backends,int argc,char** argv)

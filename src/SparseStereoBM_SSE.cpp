@@ -273,7 +273,9 @@ namespace mycv
 	{
 		(void)sad_min;
 		ipl_ws = detail::subpixelWidth(img_l, img_r, mrow, i_feat, ipl_ws, dispval);
-#if SSBM_SUBPIXEL_SSE2_REGISTER
+		// Legacy 16-bit kernels are safe only through 16x16 (65280).
+		// Wider windows always use the full-precision register implementation.
+		if (SSBM_SUBPIXEL_SSE2_REGISTER || ipl_ws > 16) {
 		if (!ipl_ws) return;
 		const int top = mrow - ipl_ws/2 + 1;
 		const int x = i_feat - ipl_ws/2 + 1;
@@ -287,7 +289,9 @@ namespace mycv
 		case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
 		case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
 		}
-#else // legacy subpixel kernel
+			return;
+		}
+		// Legacy narrow-window kernel (no 16-bit overflow possible).
 
 		if (ipl_ws > 0 && !detail::subpixelVectorFits(img_l, img_r, i_feat, ipl_ws, dispval))
 		{
@@ -438,7 +442,7 @@ namespace mycv
 			else if (min_idx < 6)
 				dispval -= static_cast<float>(min_idx - 2) / 4;
 		}
-#endif
+
 	}
 
 	void SparseStereoBM::prefilterXSobel_SSE(const cv::Mat& src, cv::Mat& dst, int ftzero)

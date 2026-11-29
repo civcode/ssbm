@@ -69,16 +69,16 @@ template<class Ops> struct SubAcc {
         a5=Ops::add(a5,Ops::sad(f,Ops::avg(right,p)));
         a6=Ops::add(a6,Ops::sad(f,center));
     }
-    void store(unsigned short* out) const {
-        // Maintain the legacy modulo-65536 costs and complete scratch layout.
+    void store(unsigned short* out, unsigned (&costs)[7]) const {
+        // Keep the public scratch layout (low 16 bits); selection uses full costs.
         std::memset(out,0,56*sizeof(*out));
-        out[0]=static_cast<unsigned short>(Ops::sum(a0));
-        out[8]=static_cast<unsigned short>(Ops::sum(a1));
-        out[16]=static_cast<unsigned short>(Ops::sum(a2));
-        out[24]=static_cast<unsigned short>(Ops::sum(a3));
-        out[32]=static_cast<unsigned short>(Ops::sum(a4));
-        out[40]=static_cast<unsigned short>(Ops::sum(a5));
-        out[48]=static_cast<unsigned short>(Ops::sum(a6));
+        costs[0]=Ops::sum(a0); out[0]=static_cast<unsigned short>(costs[0]);
+        costs[1]=Ops::sum(a1); out[8]=static_cast<unsigned short>(costs[1]);
+        costs[2]=Ops::sum(a2); out[16]=static_cast<unsigned short>(costs[2]);
+        costs[3]=Ops::sum(a3); out[24]=static_cast<unsigned short>(costs[3]);
+        costs[4]=Ops::sum(a4); out[32]=static_cast<unsigned short>(costs[4]);
+        costs[5]=Ops::sum(a5); out[40]=static_cast<unsigned short>(costs[5]);
+        costs[6]=Ops::sum(a6); out[48]=static_cast<unsigned short>(costs[6]);
     }
 };
 // Caller has checked the complete logical interpolation footprint. All
@@ -93,9 +93,10 @@ template<class Ops,int W> void subpixelRegister(const unsigned char* l,const uns
             a.template update<W-Ops::columns>(l+y*ls+Ops::columns,r+y*rs+Ops::columns,ls,rs);
         }
     }
-    a.store(out);
+    unsigned costs[7];
+    a.store(out,costs);
     int best=6;
-    for(int i=0;i<6;++i) if(out[8*i]<out[8*best]) best=i;
+    for(int i=0;i<6;++i) if(costs[i]<costs[best]) best=i;
     if(best<3) disp+=(3-best)*0.25f;
     else if(best<6) disp-=(best-2)*0.25f;
 }
