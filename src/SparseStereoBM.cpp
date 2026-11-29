@@ -379,13 +379,7 @@ namespace mycv
 #ifdef HAVE_TBB
 		sampleCorrelationSAD_SSEParallel(srcLeft, srcRight, kpts, disparity, _SADWindowSize, _subPixelDisparity, _nDisparities);
 #else
-		/* NOTE (pre-existing bug, kept for behavior preservation):
-		 * the sequential branch passes the raw images (left/right) and thus
-		 * ignores the prefilter computed above, while the TBB branch uses
-		 * srcLeft/srcRight. Fixing this to use srcLeft/srcRight changes the
-		 * subpixel+prefilter results (verified: output differs in the sub_pre
-		 * harness mode), so it is deliberately not part of this refactor. */
-		sampleCorrelationSAD(left, right, kpts, disparity, _SADWindowSize, _subPixelDisparity);
+		sampleCorrelationSAD(srcLeft, srcRight, kpts, disparity, _SADWindowSize, _subPixelDisparity);
 #endif
 	}
 

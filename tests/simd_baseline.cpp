@@ -229,6 +229,14 @@ static void regression(const std::vector<Backend>& backends)
     std::vector<float> d; bm(a,b,pts,d,0);
     require(d.size()==pts.size(),"matcher output size");
     for(float v:d) require(v==FLT_MAX,"invalid keypoint not rejected");
+    // Operator must consume the prefilter result for both sequential and TBB.
+    cv::Mat fl,fr;
+    backends.back().pref(a,fl,31); backends.back().pref(b,fr,31);
+    std::vector<cv::KeyPoint> interiorPts{{50.f,20.f,1.f},{80.f,20.f,1.f},{120.f,20.f,1.f}};
+    std::vector<float> actual,expected;
+    bm(a,b,interiorPts,actual,1);
+    bm(fl,fr,interiorPts,expected,0);
+    require(actual==expected,"prefiltered operator must match explicit prefilter");
     std::puts("SIMD regression passed (full-precision subpixel selection)");
 }
 
