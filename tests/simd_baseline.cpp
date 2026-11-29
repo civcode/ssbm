@@ -96,17 +96,59 @@ static void checkSub(const std::vector<Backend>& backends,const cv::Mat& a,const
     for(int i=0;i<6;++i) if(s[i]<s[best]) best=i;
     const float expect=disp+(best<3?(3-best)*0.25f:best<6?-(best-2)*0.25f:0);
     for(const auto& k:backends) {
-        std::array<unsigned short,56> scratch{};
+        std::array<unsigned short,58> guard;
+        guard.fill(0xface);
+        auto* scratch=guard.data()+1;
         float actual=float(disp);
-        k.sub(a,b,y,x,w,0,actual,scratch.data());
+        k.sub(a,b,y,x,w,0,actual,scratch);
+        require(guard.front()==0xface && guard.back()==0xface,std::string(k.name)+" subpixel output guard");
+        for(int i=0;i<56;++i) if(i%8) require(scratch[i]==0,std::string(k.name)+" subpixel scratch layout");
         for(int i=0;i<7;++i)
             require(scratch[8*i]==s[i],std::string(k.name)+" subpixel cost width="+std::to_string(w)+" slot="+std::to_string(i));
         require(actual==expect,std::string(k.name)+" subpixel disparity");
     }
 }
+// Independent oracle for the existing mixed SIMD/scalar Sobel semantics.
+// In complete 8-pixel groups, row y+1 deliberately reuses gradient d2.
+// Scalar tail and scalar backend use the actual fourth row. Odd last row
+// and outer columns are the legacy neutral value.
+static void checkSobel(const std::vector<Backend>& backends,const cv::Mat& src,int ftzero)
+{
+    for(const auto& k:backends) {
+        cv::Mat parent(src.rows,src.cols+11,CV_8UC1,cv::Scalar(173));
+        cv::Mat dst=parent(cv::Rect(3,0,src.cols,src.rows));
+        k.pref(src,dst,ftzero);
+        const bool simd=std::strcmp(k.name,"scalar")!=0;
+        for(int y=0;y<src.rows;++y) {
+            for(int x=0;x<src.cols;++x) {
+                int expected=static_cast<unsigned char>(ftzero);
+                if(x>0 && x<src.cols-1 && !(src.rows%2 && y==src.rows-1)) {
+                    const int pair=y&~1;
+                    auto grad=[&](int row){const auto* p=src.ptr<uchar>(row);return int(p[x+1])-int(p[x-1]);};
+                    const int d0=grad(pair>0?pair-1:pair+1), d1=grad(pair), d2=grad(pair+1);
+                    const bool vector=simd && ((x-1)/8)*8+1<=src.cols-9;
+                    const int d3=vector?d2:grad(pair<src.rows-2?pair+2:pair);
+                    const int v=y%2?d1+2*d2+d3:d0+2*d1+d2;
+                    expected=vector?std::min(std::clamp(v+ftzero,0,255),int(static_cast<unsigned char>(2*ftzero))):
+                        static_cast<unsigned char>(std::clamp(v+ftzero,0,2*ftzero));
+                }
+                require(dst.ptr<uchar>(y)[x]==expected,std::string(k.name)+" Sobel mismatch at "+std::to_string(x)+","+std::to_string(y)+" ftzero="+std::to_string(ftzero));
+            }
+            for(int x=0;x<parent.cols;++x) if(x<3 || x>=3+src.cols)
+                require(parent.ptr<uchar>(y)[x]==173,std::string(k.name)+" Sobel destination guard");
+        }
+    }
+}
+
+static void printVariants()
+{
+    std::printf("subpixel_sse2_register=%d subpixel_avx2_register=%d subpixel_avx512_id=%d sobel_avx2_pack=%d sobel_avx512_narrow=%d\\n",
+        SSBM_SUBPIXEL_SSE2_REGISTER,SSBM_SUBPIXEL_AVX2_REGISTER,SSBM_SUBPIXEL_AVX512_ID,SSBM_SOBEL_AVX2_PACK,SSBM_SOBEL_AVX512_NARROW);
+}
 static void regression(const std::vector<Backend>& backends)
 {
     for(const auto& k:backends) std::printf("testing backend=%s\n",k.name);
+    printVariants();
 #ifdef SSBM_AVX512_SAD_VARIANT
     std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
 #endif
@@ -153,6 +195,16 @@ static void regression(const std::vector<Backend>& backends)
     for(int pattern:{0,1,2}) {
         fill(interior,other,pattern);
         for(int w:{8,16,24,32}) checkSub(backends,interior,other,48,64,w,8);
+    }
+    for(int w:{1,2,8,9,10,17,18,31,32,33,34,63,65,127,640}) {
+        for(int h:{1,2,3,6,7}) {
+            cv::Mat parent(h,w+9,CV_8UC1),other(h,w,CV_8UC1);
+            cv::Mat img=parent(cv::Rect(2,0,w,h));
+            for(int pattern:{0,1,2}) {
+                fill(img,other,pattern);
+                for(int ftzero:{0,1,31,63,127,128,255}) checkSobel(backends,img,ftzero);
+            }
+        }
     }
     cv::Mat a(40,160,CV_8UC1), b(40,160,CV_8UC1); fill(a,b,0);
     for(const auto& k:backends) {
@@ -224,6 +276,8 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
 #ifdef SSBM_AVX512_SAD_VARIANT
     std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
 #endif
+    printVariants();
+    if(mode=="sobel") checkSobel({k},a,31);
     std::uint64_t checksum=0;
     auto run=[&] {
         if(mode=="sad") {
@@ -238,7 +292,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
                 checksum+=sub[0]+sub[48]+static_cast<unsigned>(d*4);
             }
         } else if(mode=="sobel") {
-            k.pref(a,filtered,31); checksum+=filtered.ptr<uchar>(H/2)[W/2];
+            k.pref(a,filtered,31);
         } else {
             bm(a,b,pts,disps,0);
             for(float d:disps) if(d<FLT_MAX) checksum+=1+static_cast<unsigned>(std::abs(d)*4);
@@ -248,6 +302,13 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     auto start=std::chrono::steady_clock::now();
     for(int i=0;i<passes;++i) run();
     double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/passes;
+    // Full-image FNV-1a outside the timed section (old single-pixel witness was weak).
+    if(mode=="sobel") {
+        checksum=14695981039346656037ull;
+        for(int y=0;y<filtered.rows;++y) for(int x=0;x<filtered.cols;++x) {
+            checksum^=filtered.ptr<uchar>(y)[x]; checksum*=1099511628211ull;
+        }
+    }
     unsigned valid=0; for(float d:disps) if(d<FLT_MAX) ++valid;
     std::printf("ms_per_pass=%.6f checksum=%llu valid=%u\n",ms,static_cast<unsigned long long>(checksum),valid);
     return 0;

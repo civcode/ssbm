@@ -23,6 +23,10 @@
 #include <cstring>
 #include <cmath>
 #include <emmintrin.h>
+#include "SubpixelSIMD.h"
+#ifndef SSBM_SUBPIXEL_SSE2_REGISTER
+#define SSBM_SUBPIXEL_SSE2_REGISTER 1
+#endif
 
 /* OpenCV 4 compatibility: CV_CAST_8U was removed in OpenCV 4.
  * Restore its OpenCV 3 semantics for the SSE prefilter below. */
@@ -269,6 +273,22 @@ namespace mycv
 	{
 		(void)sad_min;
 		ipl_ws = detail::subpixelWidth(img_l, img_r, mrow, i_feat, ipl_ws, dispval);
+#if SSBM_SUBPIXEL_SSE2_REGISTER
+		if (!ipl_ws) return;
+		const int top = mrow - ipl_ws/2 + 1;
+		const int x = i_feat - ipl_ws/2 + 1;
+		const auto* l = img_l.ptr<uchar>(top) + x;
+		const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
+		const size_t ls = img_l.step[0], rs = img_r.step[0];
+		using Wide = detail::SubSse;
+		switch (ipl_ws) {
+		case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
+		case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
+		case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
+		case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
+		}
+#else // legacy subpixel kernel
+
 		if (ipl_ws > 0 && !detail::subpixelVectorFits(img_l, img_r, i_feat, ipl_ws, dispval))
 		{
 			computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
@@ -418,6 +438,7 @@ namespace mycv
 			else if (min_idx < 6)
 				dispval -= static_cast<float>(min_idx - 2) / 4;
 		}
+#endif
 	}
 
 	void SparseStereoBM::prefilterXSobel_SSE(const cv::Mat& src, cv::Mat& dst, int ftzero)

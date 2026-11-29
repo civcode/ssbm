@@ -36,6 +36,21 @@ elseif(SSBM_AVX512_SAD_VARIANT STREQUAL "FULL")
 else()
     message(FATAL_ERROR "Invalid SSBM_AVX512_SAD_VARIANT: ${SSBM_AVX512_SAD_VARIANT}")
 endif()
+option(SSBM_SUBPIXEL_SSE2_REGISTER "Use seven deferred-reduction SSE2 subpixel accumulators" ON)
+option(SSBM_SUBPIXEL_AVX2_REGISTER "Use seven deferred-reduction AVX2 subpixel accumulators" ON)
+set(SSBM_SUBPIXEL_AVX512_VARIANT "REGISTER" CACHE STRING "AVX512 subpixel: LEGACY, REGISTER or PAIR")
+set_property(CACHE SSBM_SUBPIXEL_AVX512_VARIANT PROPERTY STRINGS LEGACY REGISTER PAIR)
+if(SSBM_SUBPIXEL_AVX512_VARIANT STREQUAL "LEGACY")
+    set(SSBM_SUBPIXEL_AVX512_ID 0)
+elseif(SSBM_SUBPIXEL_AVX512_VARIANT STREQUAL "REGISTER")
+    set(SSBM_SUBPIXEL_AVX512_ID 1)
+elseif(SSBM_SUBPIXEL_AVX512_VARIANT STREQUAL "PAIR")
+    set(SSBM_SUBPIXEL_AVX512_ID 2)
+else()
+    message(FATAL_ERROR "Invalid SSBM_SUBPIXEL_AVX512_VARIANT")
+endif()
+option(SSBM_SOBEL_AVX2_PACK "Use full-width AVX2 Sobel packing" ON)
+option(SSBM_SOBEL_AVX512_NARROW "Use AVX512 Sobel clamp and narrow" ON)
 option(BUILD_TESTING "Build the test executables" ON)
 
 # --- dependencies -------------------------------------------------------------
@@ -59,6 +74,12 @@ set(LIB_SOURCES
 )
 
 add_library(SparseStereoBM SHARED ${LIB_SOURCES})
+target_compile_definitions(SparseStereoBM PUBLIC
+    SSBM_SUBPIXEL_SSE2_REGISTER=$<BOOL:${SSBM_SUBPIXEL_SSE2_REGISTER}>
+    SSBM_SUBPIXEL_AVX2_REGISTER=$<BOOL:${SSBM_SUBPIXEL_AVX2_REGISTER}>
+    SSBM_SUBPIXEL_AVX512_ID=${SSBM_SUBPIXEL_AVX512_ID}
+    SSBM_SOBEL_AVX2_PACK=$<BOOL:${SSBM_SOBEL_AVX2_PACK}>
+    SSBM_SOBEL_AVX512_NARROW=$<BOOL:${SSBM_SOBEL_AVX512_NARROW}>)
 target_include_directories(SparseStereoBM PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${OpenCV_INCLUDE_DIRS})

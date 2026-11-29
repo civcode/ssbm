@@ -17,6 +17,14 @@
 #ifdef __AVX2__
 
 #include <immintrin.h>
+#include "SubpixelSIMD.h"
+#include "SobelSIMD.h"
+#ifndef SSBM_SOBEL_AVX2_PACK
+#define SSBM_SOBEL_AVX2_PACK 1
+#endif
+#ifndef SSBM_SUBPIXEL_AVX2_REGISTER
+#define SSBM_SUBPIXEL_AVX2_REGISTER 1
+#endif
 #include <cstring>
 
 
@@ -413,6 +421,22 @@ namespace mycv
 	{
 		(void)sad_min;
 		ipl_ws = detail::subpixelWidth(img_l, img_r, mrow, i_feat, ipl_ws, dispval);
+#if SSBM_SUBPIXEL_AVX2_REGISTER
+		if (!ipl_ws) return;
+		const int top = mrow - ipl_ws/2 + 1;
+		const int x = i_feat - ipl_ws/2 + 1;
+		const auto* l = img_l.ptr<uchar>(top) + x;
+		const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
+		const size_t ls = img_l.step[0], rs = img_r.step[0];
+		using Wide = detail::SubAvx2;
+		switch (ipl_ws) {
+		case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
+		case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
+		case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
+		case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
+		}
+#else // legacy subpixel kernel
+
 		if (ipl_ws > 0 && !detail::subpixelVectorFits(img_l, img_r, i_feat, ipl_ws, dispval))
 		{
 			computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
@@ -577,6 +601,7 @@ namespace mycv
 				dispval -= static_cast<float>(min_idx-2)/4;
 			}
 		}
+#endif
 	}
 
 	//
@@ -617,8 +642,10 @@ namespace mycv
 
 			if( useSIMD )
 			{
+#if !SSBM_SOBEL_AVX2_PACK
 				const __m128i ftz  = _mm_set1_epi16((short)ftzero);
 				const __m128i ftz2 = _mm_set1_epi8(CV_CAST_8U(ftzero*2));
+#endif
 
 				// 16-pixel blocks (two 8-pixel SSE iterations each).
 				// As in the SSE kernel, the 4th-row term uses srow2 again.
@@ -645,6 +672,9 @@ namespace mycv
 					__m256i v0 = _mm256_add_epi16(d0, _mm256_add_epi16(d2, _mm256_add_epi16(d1, d1)));
 					__m256i v1 = _mm256_add_epi16(d1, _mm256_add_epi16(d2, _mm256_add_epi16(d2, d2)));
 
+#if SSBM_SOBEL_AVX2_PACK
+					detail::sobelPackAvx2(v0,v1,_mm256_set1_epi16(static_cast<short>(ftzero)),_mm256_set1_epi8(CV_CAST_8U(ftzero*2)),dptr0+x,dptr1+x);
+#else
 					// +ftzero, saturate to uint8, clamp to [0, 2*ftzero].
 					// 256-bit PACKUSWB interleaves the operands per 128-bit lane,
 					// so pack each 128-bit half separately and re-arrange:
@@ -658,6 +688,7 @@ namespace mycv
 
 					_mm_storeu_si128((__m128i*)(dptr0 + x), _mm_min_epu8(_mm_unpacklo_epi64(lo, hi), ftz2));
 					_mm_storeu_si128((__m128i*)(dptr1 + x), _mm_min_epu8(_mm_unpackhi_epi64(lo, hi), ftz2));
+#endif
 				}
 
 				// 8-pixel remainder: exact 128-bit code of the SSE version

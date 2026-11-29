@@ -139,6 +139,17 @@ The arguments are operation, backend, window, disparity range and passes. SAD us
 
 Configure with `-DSSBM_AVX512_SAD_VARIANT=LEGACY|TAILS|FULL` in separate build directories (default `FULL`, selected from the workstation comparison in `.ai/reports/report-0002.md`). `LEGACY` retains the existing 64-wide and byte-wise disparity tail kernels; `TAILS` changes only 16/32/48 disparity remainder processing; `FULL` additionally uses register-resident 16-bit horizontal remainder accumulation and simplified widening for 64 disparities. All share the existing logical-row boundary guard. The benchmark prints the compiled variant ID. Compare identical commands and fresh alternating processes, including full-tile, tail-heavy and multi-chunk windows.
 
+### Subpixel and Sobel candidates
+
+The proposed subpixel register path accumulates seven costs independently, reduces only at the end, and writes the legacy modulo-65536 scratch format. Exact-width loads are used for 8/16/24/32-column windows. The AVX512 PAIR variant combines two rows in one ZMM register for widths 24/32. No matching semantics are changed. Sobel packing candidates preserve the legacy SIMD fourth-row reuse and scalar tails.
+
+Compile-time controls (independent, no hot-loop variant dispatch):
+- `SSBM_SUBPIXEL_SSE2_REGISTER` and `SSBM_SUBPIXEL_AVX2_REGISTER`: ON (proposed) / OFF (legacy).
+- `SSBM_SUBPIXEL_AVX512_VARIANT`: REGISTER (proposed, YMM) / PAIR (ZMM) / LEGACY.
+- `SSBM_SOBEL_AVX2_PACK` and `SSBM_SOBEL_AVX512_NARROW`: ON (proposed) / OFF (legacy).
+
+`simd_baseline` prints the settings; compare fresh alternating processes with identical options except the candidate under test. Sobel reports a whole-image hash after timing rather than the previous single-pixel checksum. New and legacy timings should be compared at the same revision.
+
 ## Benchmarks (SSE vs AVX2)
 
 Results are reported in [`benchmarks/report.md`](benchmarks/report.md)

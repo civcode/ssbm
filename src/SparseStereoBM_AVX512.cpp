@@ -17,6 +17,14 @@
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__)
 
 #include <immintrin.h>
+#include "SubpixelSIMD.h"
+#include "SobelSIMD.h"
+#ifndef SSBM_SOBEL_AVX512_NARROW
+#define SSBM_SOBEL_AVX512_NARROW 1
+#endif
+#ifndef SSBM_SUBPIXEL_AVX512_ID
+#define SSBM_SUBPIXEL_AVX512_ID 1
+#endif
 #include "SadAVX512.h"
 
 #ifndef SSBM_AVX512_SAD_VARIANT
@@ -348,6 +356,26 @@ namespace mycv
 	{
 		(void)sad_min;
 		ipl_ws = detail::subpixelWidth(img_l, img_r, mrow, i_feat, ipl_ws, dispval);
+#if SSBM_SUBPIXEL_AVX512_ID
+		if (!ipl_ws) return;
+		const int top = mrow - ipl_ws/2 + 1;
+		const int x = i_feat - ipl_ws/2 + 1;
+		const auto* l = img_l.ptr<uchar>(top) + x;
+		const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
+		const size_t ls = img_l.step[0], rs = img_r.step[0];
+#if SSBM_SUBPIXEL_AVX512_ID == 2
+		using Wide = detail::SubAvx512Pair;
+#else
+		using Wide = detail::SubAvx2;
+#endif
+		switch (ipl_ws) {
+		case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
+		case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
+		case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
+		case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
+		}
+#else // legacy subpixel kernel
+
 		if (ipl_ws > 0 && !detail::subpixelVectorFits(img_l, img_r, i_feat, ipl_ws, dispval))
 		{
 			computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
@@ -534,6 +562,7 @@ namespace mycv
 				dispval -= static_cast<float>(min_idx-2)/4;
 			}
 		}
+#endif
 	}
 
 	//
@@ -591,7 +620,11 @@ namespace mycv
 			if( useSIMD )
 			{
 				const __m512i ftz  = _mm512_set1_epi16((short)ftzero);
+#if SSBM_SOBEL_AVX512_NARROW
+				const __m512i ftz2 = _mm512_set1_epi16(CV_CAST_8U(ftzero*2));
+#else
 				const __m512i ftz2 = _mm512_set1_epi8(CV_CAST_8U(ftzero*2));
+#endif
 
 				// 32-pixel blocks. Each 16-byte load is contiguous in memory,
 				// so one _mm512_cvtepu8_epi16 yields the same 32 16-bit lanes
@@ -615,6 +648,10 @@ namespace mycv
 						__m512i v0 = _mm512_add_epi16(d0, _mm512_add_epi16(d2, _mm512_add_epi16(d1, d1)));
 						__m512i v1 = _mm512_add_epi16(d1, _mm512_add_epi16(d2, _mm512_add_epi16(d2, d2)));
 
+#if SSBM_SOBEL_AVX512_NARROW
+					_mm256_storeu_si256(reinterpret_cast<__m256i*>(dptr0+x),detail::sobelNarrowAvx512(v0,ftz,ftz2));
+					_mm256_storeu_si256(reinterpret_cast<__m256i*>(dptr1+x),detail::sobelNarrowAvx512(v1,ftz,ftz2));
+#else
 					// +ftzero, saturate each 16-bit lane to uint8, clamp to
 					// [0, 2*ftzero], and de-interleave the two rows. Each 32-lane
 					// row is split into low/high 16-lane halves; each half is
@@ -630,6 +667,7 @@ namespace mycv
 					_mm_storeu_si128((__m128i*)(dptr0 + x + 16), _mm_min_epu8(_mm_packus_epi16(_mm256_castsi256_si128(v0hi), hi128of(v0hi)), ftz2b));
 					_mm_storeu_si128((__m128i*)(dptr1 + x),      _mm_min_epu8(_mm_packus_epi16(_mm256_castsi256_si128(v1lo), hi128of(v1lo)), ftz2b));
 					_mm_storeu_si128((__m128i*)(dptr1 + x + 16), _mm_min_epu8(_mm_packus_epi16(_mm256_castsi256_si128(v1hi), hi128of(v1hi)), ftz2b));
+#endif
 				}
 
 				// 8-pixel remainder: exact 128-bit code of the SSE version
