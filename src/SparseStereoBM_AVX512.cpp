@@ -23,7 +23,7 @@
 #define SSBM_SOBEL_AVX512_NARROW 1
 #endif
 #ifndef SSBM_SUBPIXEL_AVX512_ID
-#define SSBM_SUBPIXEL_AVX512_ID 1
+#define SSBM_SUBPIXEL_AVX512_ID 2
 #endif
 #include "SadAVX512.h"
 
