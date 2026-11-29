@@ -14,6 +14,7 @@
 #include "SparseStereoBM.h"
 #include "KernelBounds.h"
 #include "MatchingRules.h"
+#include "MatcherCore.h"
 
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__)
 
@@ -33,6 +34,7 @@
 #endif
 #include "SadAVX512.h"
 #include "SadWide512.h"
+#include "SadBounded512.h"
 #include "SadFixed512.h"
 #ifndef SSBM_SAD_FIXED512
 #define SSBM_SAD_FIXED512 0
@@ -377,6 +379,61 @@ namespace mycv
 		}
 #endif // legacy disparity tail
 	}
+
+#if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512)
+	void detail::filteredSadAvx512(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
+	{
+#if SSBM_AVX512_SAD_VARIANT != 2 || SSBM_SAD_FIXED512
+		SparseStereoBM::computeSADvector_AVX512(img_feat,img_ref,mrow,i_start,i_end,i_feat,sad_ws,sad32,sad16);
+#else
+		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws);
+		(void)sad16;
+		// Only use the bounded kernel where raw u16 accumulation needs chunking.
+		if (sad_ws <= 15 || sad_ws > 31) {
+			SparseStereoBM::computeSADvector_AVX512(img_feat,img_ref,mrow,i_start,i_end,i_feat,sad_ws,sad32,sad16); return;
+		}
+
+		const int wsh = sad_ws / 2;
+		const int drange = abs(i_end - i_start) + 1;
+		const int h_shift = abs(i_feat - i_start);
+
+		// Preserve the measured vector core; handle the final 1..15
+		// candidates with exact-width loads and stores. Prefix recursion
+		// is at most one level, and uses the original feature centre.
+		if (const int partial = drange & 15) {
+			const int prefix = drange - partial;
+			if (prefix) detail::filteredSadAvx512(img_feat,img_ref,mrow,i_start,i_start+prefix-1,i_feat,sad_ws,sad32,sad16);
+			const auto* fp = img_feat.ptr<uchar>(mrow-wsh) + i_start-wsh+h_shift;
+			const auto* rp = img_ref.ptr<uchar>(mrow-wsh) + i_start-wsh+prefix;
+#if SSBM_SAD_SLIDING_AVX512
+			const int spare = img_ref.cols - (i_start + drange + wsh);
+			detail::sadSlidingPartial512(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,spare,sad32+prefix);
+			return;
+#endif
+			detail::sadPartial(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,sad32+prefix);
+			return;
+		}
+		// The sliding-SAD instructions read up to five unused bytes beyond
+		// the last logical candidate. Use the exact-width SSE2 path at a row edge.
+		if ((sad_ws >= 4 && std::int64_t(i_start) + drange - 1 + wsh + 5 >= img_ref.cols))
+		{
+			SparseStereoBM::computeSADvector_SSE(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+			return;
+		}
+
+		const auto* feat0=img_feat.ptr<uchar>(mrow-wsh)+i_start-wsh+h_shift;
+		const auto* ref0=img_ref.ptr<uchar>(mrow-wsh)+i_start-wsh;
+		const size_t fs=img_feat.step[0], rs=img_ref.step[0];
+		int d=0;
+#if SSBM_SAD_WIDE512
+		for(;d+128<=drange;d+=128) detail::sadBounded128x2(feat0,fs,ref0+d,rs,sad_ws,sad32+d);
+#endif
+		for(;d+64<=drange;d+=64) detail::sadBounded512<512>(feat0,fs,ref0+d,rs,sad_ws,sad32+d);
+		if(d+32<=drange) {detail::sadBounded512<256>(feat0,fs,ref0+d,rs,sad_ws,sad32+d); d+=32;}
+		if(d<drange) detail::sadBounded512<128>(feat0,fs,ref0+d,rs,sad_ws,sad32+d);
+#endif
+	}
+#endif
 
 	//
 	// Subpixel uses full-precision register reductions for wide windows.

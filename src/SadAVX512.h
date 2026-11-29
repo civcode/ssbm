@@ -60,7 +60,7 @@ template<int Bits> inline void sadFlush(unsigned* dst, typename SadVec<Bits>::V 
 // Rem=3 uses an overlapping 4-byte group and subtracts the duplicate.
 // Chunk bound is based on true ws pixels; modular intermediate additions
 // are valid because the corrected sum is <=65535 at each row boundary.
-template<int Bits, int Rem, bool Small=false, int FixedWS=0>
+template<int Bits, int Rem, bool Small=false, int FixedWS=0, bool SingleChunk=false>
 inline void sadTile512(const unsigned char* feat, std::size_t fs,
                        const unsigned char* ref, std::size_t rs,
                        int ws, unsigned* dst)
@@ -70,7 +70,7 @@ inline void sadTile512(const unsigned char* feat, std::size_t fs,
     using V = typename S::V;
     const V z = S::zero();
     const int main = ws & ~3;
-    const int chunk = 65535 / (ws * 255);
+    const int chunk = SingleChunk ? ws : 65535 / (ws * 255);
     for (int mb=0; mb<ws; mb+=chunk) {
         const int me = std::min(ws,mb+chunk);
         V a=z,b=z;

@@ -160,6 +160,12 @@ For comparisons across ranges, append a common placement range to `simd_baseline
 
 `SSBM_SAD_EXACT_AVX2` (default ON) supersedes the eight-only sliding option when enabled. Counts 1..7 use fixed-length safe loads and stores, counts 9..15 use overlapping groups of eight (overlap results are identical). No extra readable bytes are assumed. `SSBM_SAD_FIXED512` (default OFF) specializes windows 15,17,21,31 in 16/32/64/128-wide SAD tiles, retaining generic implementations for other windows. Both preserve the full corrected matching contract; the earlier AVX512 sliding and wide-tile options remain ON. Defaults follow the workstation comparison in `.ai/reports/report-0006.md`.
 
+### Internally filtered SAD candidate
+
+`SSBM_FILTERED_SAD_AVX2` and `SSBM_FILTERED_SAD_AVX512` (both OFF pending measurement) use single-window 16-bit accumulation for internally generated Sobel images with ftzero=31 and odd SAD windows 17..31. Pixel values are 0..62, so 31*31*62=59582. The selected AVX512 FULL generic and 128-wide tiles retain their logical-row margin guards. AVX2 uses its existing full-tile routines with a larger row chunk. Arbitrary partials and edge fallbacks stay on the proven general kernels; AVX512 legacy or fixed-window controls retain their raw path. Raw public kernels and direct matcher entry points are never granted the range bound. Windows <=15 already fit raw u16 accumulation; windows >31 use generic widening. The internal matcher passes the kernel pair by value to sequential/TBB range processing, no global/thread-local range state. No matching semantics change.
+
+`simd_baseline --bench sad-pre avx512 31 128 100 128` times SAD on precomputed actual Sobel output; `matcher-pre` and `matcher-sub-pre` time the complete pipeline including prefilter. Compare equal-range, equal-window control/candidate runs.
+
 ### Subpixel and Sobel candidates
 
 The subpixel register path accumulates seven costs independently, reduces only at the end, and writes the legacy modulo-65536 scratch format. Exact-width loads are used for 8/16/24/32-column windows. The AVX512 PAIR variant combines two rows in one ZMM register for widths 24/32. All current variants select using full-precision costs; legacy wide paths are replaced by the register implementation. Both Sobel packing variants use the corrected fourth-row gradient and preserve scalar tail coverage.

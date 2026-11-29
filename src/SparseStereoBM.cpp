@@ -1,6 +1,7 @@
 #include "SparseStereoBM.h"
 #include "KernelBounds.h"
 #include "MatchingRules.h"
+#include "MatcherCore.h"
 #include <opencv2/opencv.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -171,14 +172,14 @@ namespace mycv
 		}
 	}
 
-	void SparseStereoBM::sampleCorrelationSAD(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
+	detail::MatcherKernels detail::selectMatcherKernels(bool trustedFiltered,int ws)
 	{
 		const bool has_avx512 = cpuHasAVX512();
 		const bool has_avx2 = !has_avx512 && cpuHasAVX2();
 		const bool has_sse2 = !has_avx512 && !has_avx2 && cpuHasSSE2();
 
-		using SadKernel = void (*)(const cv::Mat&, const cv::Mat&, int, int, int, int, int, unsigned int*, unsigned short*);
-		using SubpixelKernel = void (*)(const cv::Mat&, const cv::Mat&, int, int, int, const unsigned int, float&, unsigned short*);
+		using SadKernel = detail::SadFn;
+		using SubpixelKernel = detail::SubpixelFn;
 		SadKernel sad_kernel = nullptr;
 		SubpixelKernel subpixel_kernel = nullptr;
 
@@ -203,19 +204,34 @@ namespace mycv
 			subpixel_kernel = &SparseStereoBM::computeSubpixelDisparity;
 		}
 
+		// Only operator() may grant this guarantee, after generating BOTH images
+		// with the fixed cap 31. Never infer it from user-provided cv::Mat data.
+		if (trustedFiltered && ws>15 && ws<=31) {
+#if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512)
+			if (has_avx512) sad_kernel=&detail::filteredSadAvx512;
+#endif
+#if SSBM_FILTERED_SAD_AVX2 && defined(SSBM_USE_AVX2)
+			if (has_avx2) sad_kernel=&detail::filteredSadAvx2;
+#endif
+		}
+		return {sad_kernel,subpixel_kernel};
+	}
+
+	void detail::matchRange(const cv::Mat& img_l,const cv::Mat& img_r,const std::vector<cv::KeyPoint>& kpts,
+		std::vector<float>& disparity,int SADWindowSize,bool subpixel_resolution,int dmax,
+		std::size_t begin,std::size_t end,MatcherKernels kernels)
+	{
+		const auto sad_kernel=kernels.sad;
+		const auto subpixel_kernel=kernels.sub;
 		const int wsh = SADWindowSize / 2;
 		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
-		const int dmax = _nDisparities;
 		const int buf_size = (dmax > 0) ? dmax : 1;
-
-		disparity.clear();
-		disparity.resize(kpts.size());
 
 		std::vector<unsigned int> sad32(buf_size);
 		std::vector<unsigned short> sad16_scratch(buf_size);
 		std::vector<unsigned short> subpixel_scratch(7 * 8);
 
-		for (size_t idx = 0; idx < kpts.size(); idx++)
+		for (size_t idx = begin; idx < end; idx++)
 		{
 			if (!detail::validKeypoint(img_l, img_r, kpts[idx].pt, wsh))
 			{
@@ -237,7 +253,7 @@ namespace mycv
 				(*sad_kernel)(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
 
 				int sad_min0, sad_min1, back_idx0, idx1;
-				findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
+				SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
 				if (back_idx0 < 0) { disparity[idx] = FLT_MAX; continue; }
 
 				float dispval = static_cast<float>(drange - back_idx0 - 1);
@@ -249,7 +265,7 @@ namespace mycv
 					std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
 					(*sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
 
-					findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
+					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
 					is_consistency_check_passed = (back_idx0 == (drange - 1));
 				}
 
@@ -265,6 +281,14 @@ namespace mycv
 			else
 				disparity[idx] = static_cast<float>(FLT_MAX);
 		}
+	}
+
+	void SparseStereoBM::sampleCorrelationSAD(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
+	{
+		disparity.clear();
+		disparity.resize(kpts.size());
+		detail::matchRange(img_l,img_r,kpts,disparity,SADWindowSize,subpixel_resolution,_nDisparities,
+			0,kpts.size(),detail::selectMatcherKernels(false,SADWindowSize));
 	}
 
 	/* public functions */
@@ -311,10 +335,19 @@ namespace mycv
 			srcLeft = left;
 			srcRight = right;
 		}
+		// Select once before launching any worker. The immutable kernel pair
+		// carries the trusted range without global/TLS state or public API changes.
+		const auto kernels=detail::selectMatcherKernels(prefilter!=0,_SADWindowSize);
+		disparity.clear();
+		disparity.resize(kpts.size());
 #ifdef HAVE_TBB
-		sampleCorrelationSAD_SSEParallel(srcLeft, srcRight, kpts, disparity, _SADWindowSize, _subPixelDisparity, _nDisparities);
+		tbb::parallel_for(tbb::blocked_range<std::size_t>(0,kpts.size()),[&](const auto& range) {
+			detail::matchRange(srcLeft,srcRight,kpts,disparity,_SADWindowSize,_subPixelDisparity,_nDisparities,
+				range.begin(),range.end(),kernels);
+		});
 #else
-		sampleCorrelationSAD(srcLeft, srcRight, kpts, disparity, _SADWindowSize, _subPixelDisparity);
+		detail::matchRange(srcLeft,srcRight,kpts,disparity,_SADWindowSize,_subPixelDisparity,_nDisparities,
+			0,kpts.size(),kernels);
 #endif
 	}
 

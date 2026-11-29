@@ -3,6 +3,7 @@
 // each invocation times one backend; alternate fresh processes externally.
 #include "SparseStereoBM.h"
 #include "../src/MatchingRules.h"
+#include "../src/MatcherCore.h"
 #include "MatchingOracle.h"
 #include <algorithm>
 #include <array>
@@ -142,6 +143,7 @@ static void checkSobel(const std::vector<Backend>& backends,const cv::Mat& src,i
 
 static void printVariants()
 {
+    std::printf("filtered_sad_avx2=%d filtered_sad_avx512=%d\n",SSBM_FILTERED_SAD_AVX2,SSBM_FILTERED_SAD_AVX512);
     std::printf("sliding_avx2=%d sliding_avx512=%d wide512=%d\n",SSBM_SAD_SLIDING_AVX2,SSBM_SAD_SLIDING_AVX512,SSBM_SAD_WIDE512);
     std::printf("exact_avx2=%d fixed512=%d\n",SSBM_SAD_EXACT_AVX2,SSBM_SAD_FIXED512);
     std::printf("subpixel_sse2_register=%d subpixel_avx2_register=%d subpixel_avx512_id=%d sobel_avx2_pack=%d sobel_avx512_narrow=%d\n",
@@ -213,12 +215,62 @@ static void checkMatcher()
         if(mycv::cpuHasAVX512()) {bm.sampleCorrelationSAD_AVX512(a,b,grid,actual,15,sub);require(actual==expected,"direct AVX512 oracle");}
     }
 }
+static void checkFiltered(const std::vector<Backend>& backends)
+{
+    // Worst-case bounded SAD and independent oracle at the critical 31x31
+    // limit, plus raw contrast beyond 65535 and the 33x33 generic fallback.
+    for(int ws:{15,17,21,31,33}) {
+        const int h=ws/2,W=ws+160,H=ws+4;
+        cv::Mat a(H,W,CV_8UC1),b(H,W,CV_8UC1);
+        for(int pattern:{0,1,2}) {
+            fill(a,b,pattern);
+            if(pattern==1) b.setTo(cv::Scalar(62));
+            else if(pattern==2) {a.setTo(cv::Scalar(31)); b.setTo(cv::Scalar(31));}
+            else {for(int y=0;y<H;++y) for(int x=0;x<W;++x){a.ptr<uchar>(y)[x]%=63;b.ptr<uchar>(y)[x]%=63;}}
+            for(auto k:backends) {
+#if SSBM_FILTERED_SAD_AVX2 && defined(SSBM_USE_AVX2)
+                if(std::strcmp(k.name,"avx2")==0) k.sad=&mycv::detail::filteredSadAvx2;
+#endif
+#if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512)
+                if(std::strcmp(k.name,"avx512")==0) k.sad=&mycv::detail::filteredSadAvx512;
+#endif
+                for(int count:{1,7,8,15,16,24,31,32,64,120,128,136}) {
+                    checkSad({k},a,b,h,h,h+count-1,ws,count);
+                    const int start=W-h-count;
+                    checkSad({k},a,b,H-h-1,start,start,ws,count);
+                }
+            }
+        }
+    }
+    // End-to-end provenance: raw 0..255 is never granted the narrow bound;
+    // actual prefilter outputs and all result modes must match independent oracle.
+    cv::Mat l(96,320,CV_8UC1),r(96,320,CV_8UC1); fill(l,r,0);
+    std::vector<cv::KeyPoint> pts;
+    for(int y:{16,32,48,79}) for(int x:{16,21,31,80,120,200,303})
+        pts.emplace_back(float(x),float(y),1.f);
+    for(int ws:{17,21,31,33}) for(bool sub:{false,true}) for(bool pre:{false,true}) {
+        SparseStereoBM bm(ws,120,sub); std::vector<float> got;
+        const auto a=pre?ssbm_oracle::prefilter(l):l, b=pre?ssbm_oracle::prefilter(r):r;
+        bm(l,r,pts,got,pre);
+        require(got==ssbm_oracle::match(a,b,pts,ws,120,sub),"bounded matcher oracle");
+        bm.sampleCorrelationSAD(l,r,pts,got,ws,sub);
+        require(got==ssbm_oracle::match(l,r,pts,ws,120,sub),"direct raw matcher remains generic");
+    }
+    // The internal selector's public/raw path must never choose bounded SAD.
+    for(int ws:{15,17,31,33}) {
+        const auto raw=mycv::detail::selectMatcherKernels(false,ws);
+        require(raw.sad==backends.back().sad,"raw kernel provenance");
+        const auto trusted=mycv::detail::selectMatcherKernels(true,ws);
+        if(ws<=15 || ws>31) require(trusted.sad==raw.sad,"bounded window exclusion");
+    }
+}
 static void regression(const std::vector<Backend>& backends)
 {
     for(const auto& k:backends) std::printf("testing backend=%s\n",k.name);
     printVariants();
     checkMinima();
     checkMatcher();
+    checkFiltered(backends);
 #ifdef SSBM_AVX512_SAD_VARIANT
     std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
 #endif
@@ -327,17 +379,18 @@ static void regression(const std::vector<Backend>& backends)
 
 static int bench(const std::vector<Backend>& backends,int argc,char** argv)
 {
-    if(argc!=7 && argc!=8) throw std::runtime_error("usage: simd_baseline --bench sad|subpixel|sobel|matcher|matcher-sub|matcher-pre|matcher-sub-pre scalar|sse2|avx2|avx512 window range passes [placement_range]");
+    if(argc!=7 && argc!=8) throw std::runtime_error("usage: simd_baseline --bench sad|sad-pre|subpixel|sobel|matcher|matcher-sub|matcher-pre|matcher-sub-pre scalar|sse2|avx2|avx512 window range passes [placement_range]");
     std::string mode=argv[2], name=argv[3];
     int ws=std::stoi(argv[4]), range=std::stoi(argv[5]), passes=std::stoi(argv[6]);
     require(range>=1 && range<=256 && passes>0 && passes<=10000,"invalid range/passes");
     auto it=std::find_if(backends.begin(),backends.end(),[&](const Backend& k){return name==k.name;});
     if(it==backends.end()) { std::fprintf(stderr,"SKIP: requested backend %s unavailable\n",name.c_str()); return 77; }
-    const Backend k=*it;
+    Backend k=*it;
+    const bool sadMode=mode=="sad" || mode=="sad-pre";
     const bool matcher=mode=="matcher" || mode=="matcher-sub" || mode=="matcher-pre" || mode=="matcher-sub-pre";
     const bool subMode=mode=="matcher-sub" || mode=="matcher-sub-pre";
     const bool preMode=mode=="matcher-pre" || mode=="matcher-sub-pre";
-    require(mode=="sad" || mode=="subpixel" || mode=="sobel" || matcher,"invalid mode");
+    require(sadMode || mode=="subpixel" || mode=="sobel" || matcher,"invalid mode");
     if(mode=="subpixel") require(ws>=8 && ws<=32 && ws%8==0,"invalid subpixel window");
     else if(mode!="sobel") require(ws>0 && ws<=257 && ws%2==1,"invalid SAD window");
     constexpr int W=640,H=480,N=1000;
@@ -359,7 +412,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     std::array<unsigned short,56> sub{};
     std::vector<float> disps;
     require(!matcher || range%8==0,"matcher range must be a multiple of 8");
-    SparseStereoBM bm(mode=="sad"||matcher?ws:15,(range+7)&~7,subMode);
+    SparseStereoBM bm(sadMode||matcher?ws:15,(range+7)&~7,subMode);
     if(matcher) {
         require(name!="scalar","matcher does not expose a forced scalar backend");
         // The selection is process-local and never enables unsupported ISA state.
@@ -368,7 +421,19 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
         const char* actual=mycv::cpuHasAVX512()?"avx512":mycv::cpuHasAVX2()?"avx2":mycv::cpuHasSSE2()?"sse2":"scalar";
         require(name==actual,"matcher backend mismatch");
     }
-    if(mode=="sad") {
+    if(mode=="sad-pre") {
+        cv::Mat fa,fb;
+        k.pref(a,fa,31); k.pref(b,fb,31); a=fa; b=fb;
+        if(ws>15 && ws<=31) {
+#if SSBM_FILTERED_SAD_AVX2 && defined(SSBM_USE_AVX2)
+            if(name=="avx2") k.sad=&mycv::detail::filteredSadAvx2;
+#endif
+#if SSBM_FILTERED_SAD_AVX512 && defined(SSBM_USE_AVX512)
+            if(name=="avx512") k.sad=&mycv::detail::filteredSadAvx512;
+#endif
+        }
+    }
+    if(sadMode) {
         auto p=pts[0].pt; int x=int(p.x),y=int(p.y);
         checkSad({k},a,b,y,x-range+1,x,ws,range);
     } else if(mode=="subpixel") {
@@ -389,7 +454,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     if(mode=="sobel") checkSobel({k},a,31);
     std::uint64_t checksum=0;
     auto run=[&] {
-        if(mode=="sad") {
+        if(sadMode) {
             for(const auto& p:pts) {
                 int x=int(p.pt.x),y=int(p.pt.y);
                 k.sad(a,b,y,x-range+1,x,x,ws,sad.data(),scratch.data());

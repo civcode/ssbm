@@ -14,6 +14,7 @@
 #include "SparseStereoBM.h"
 #include "KernelBounds.h"
 #include "MatchingRules.h"
+#include "MatcherCore.h"
 
 #ifdef __AVX2__
 
@@ -431,6 +432,101 @@ namespace mycv
 		if(d < drange)
 			sad_tail16_avx2(feat_data, feat_step, ref_data, ref_step, m0, m1, n0, n4, rem, h_shift, rows_per_chunk, d, sad32);
 	}
+
+#if SSBM_FILTERED_SAD_AVX2 && defined(SSBM_USE_AVX2)
+	void detail::filteredSadAvx2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
+	{
+		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws);
+		(void)sad16;
+		// Only use the bounded kernel where raw u16 accumulation needs chunking.
+		if (sad_ws <= 15 || sad_ws > 31) {
+			SparseStereoBM::computeSADvector_AVX2(img_feat,img_ref,mrow,i_start,i_end,i_feat,sad_ws,sad32,sad16); return;
+		}
+
+		const int wsh = sad_ws / 2;
+		const int drange = (i_end >= i_start) ? (i_end - i_start + 1) : (i_start - i_end + 1);
+		const int h_shift = (i_feat >= i_start) ? (i_feat - i_start) : (i_start - i_feat);
+
+		// Preserve the measured vector core; handle the final 1..15
+		// candidates with exact-width loads and stores. Prefix recursion
+		// is at most one level, and uses the original feature centre.
+		if (const int partial = drange & 15) {
+			const int prefix = drange - partial;
+			if (prefix) detail::filteredSadAvx2(img_feat,img_ref,mrow,i_start,i_start+prefix-1,i_feat,sad_ws,sad32,sad16);
+			const auto* fp = img_feat.ptr<uchar>(mrow-wsh) + i_start-wsh+h_shift;
+			const auto* rp = img_ref.ptr<uchar>(mrow-wsh) + i_start-wsh+prefix;
+#if SSBM_SAD_EXACT_AVX2
+			const int spare = img_ref.cols - (i_start + drange + wsh);
+			detail::sadExactPartialAvx2(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,spare,sad32+prefix);
+			return;
+#elif SSBM_SAD_SLIDING_AVX2
+			if (partial==8) {
+				const int spare = img_ref.cols - (i_start + drange + wsh);
+				detail::sadSliding8Avx2(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,spare,sad32+prefix);
+				return;
+			}
+#endif
+			detail::sadPartial(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,sad32+prefix);
+			return;
+		}
+		// The sliding-SAD instructions read up to five unused bytes beyond
+		// the last logical candidate. Use the exact-width SSE2 path at a row edge.
+		if (sad_ws == 3 || (sad_ws >= 4 && std::int64_t(i_start) + drange - 1 + wsh + 5 >= img_ref.cols))
+		{
+			SparseStereoBM::computeSADvector_SSE(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+			return;
+		}
+
+		const int m0 = mrow - wsh;
+		const int m1 = mrow + wsh;
+		const int n0 = i_start - wsh;
+
+		/*
+		* Number of horizontal pixels handled by complete
+		* 4-byte VPMPSADBW groups.
+		*/
+		const int n4 = n0 + (sad_ws & ~3);
+		const int rem = sad_ws & 3;
+
+		/* Trusted Sobel output: ws*ws*62 <= 59582. */
+		const int rows_per_chunk = sad_ws; // 0..62 proof; widen only after the complete window
+
+		const uchar* feat_data = img_feat.data;
+		const uchar* ref_data = img_ref.data;
+		const size_t feat_step = img_feat.step;
+		const size_t ref_step = img_ref.step;
+
+		int d = 0;
+
+		/*
+		* Main path: 64 disparities.
+		*
+		* This uses four YMM uint16 accumulators:
+		*
+		*   acc0a / acc0b -> d +  0..31
+		*   acc1a / acc1b -> d + 32..63
+		*
+		* Keeping the tile at 64 avoids excessive register pressure
+		* while reusing the feature broadcast between two disparity
+		* groups.
+		*/
+		for(; d + 64 <= drange; d += 64)
+			sad_tile_avx2<2>(feat_data, feat_step, ref_data, ref_step, m0, m1, n0, n4, rem, h_shift, rows_per_chunk, d, sad32);
+
+		if(d + 32 <= drange)
+		{
+			sad_tile_avx2<1>(feat_data, feat_step, ref_data, ref_step, m0, m1, n0, n4, rem, h_shift, rows_per_chunk, d, sad32);
+			d += 32;
+		}
+
+		/*
+		* drange is a multiple of 16, so only a single
+		* 16-disparity tail can remain.
+		*/
+		if(d < drange)
+			sad_tail16_avx2(feat_data, feat_step, ref_data, ref_step, m0, m1, n0, n4, rem, h_shift, rows_per_chunk, d, sad32);
+	}
+#endif
 
 	//
 	// Subpixel uses full-precision register reductions for wide windows.

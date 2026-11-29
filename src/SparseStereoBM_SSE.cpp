@@ -8,6 +8,7 @@
 #include "SparseStereoBM.h"
 #include "KernelBounds.h"
 #include "MatchingRules.h"
+#include "MatcherCore.h"
 #include <opencv2/opencv.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -40,9 +41,6 @@ namespace mycv
 {
 	namespace
 	{
-		using SadFn = void (*)(const cv::Mat&, const cv::Mat&, int, int, int, int, int, unsigned int*, unsigned short*);
-		using SubpixelFn = void (*)(const cv::Mat&, const cv::Mat&, int, int, int, const unsigned int, float&, unsigned short*);
-
 		static inline void flushSAD16x16_SSE2(unsigned int* dst, const __m128i acc_lo, const __m128i acc_hi, const bool add)
 		{
 			const __m128i zero = _mm_setzero_si128();
@@ -72,74 +70,10 @@ namespace mycv
 
 	void SparseStereoBM::ComputeSampleCorrelationParallelTBB::operator()(const tbb::blocked_range<int>& range) const
 	{
-		const bool use_avx512 = cpuHasAVX512();
-		const bool use_avx2 = !use_avx512 && cpuHasAVX2();
-		const SadFn sad_kernel = use_avx512 ? &SparseStereoBM::computeSADvector_AVX512
-			: (use_avx2 ? &SparseStereoBM::computeSADvector_AVX2 : cpuHasSSE2() ? &SparseStereoBM::computeSADvector_SSE : &SparseStereoBM::computeSADvector);
-		const SubpixelFn subpixel_kernel = use_avx512 ? &SparseStereoBM::computeSubpixelDisparity_AVX512
-			: (use_avx2 ? &SparseStereoBM::computeSubpixelDisparity_AVX2 : cpuHasSSE2() ? &SparseStereoBM::computeSubpixelDisparity_SSE : &SparseStereoBM::computeSubpixelDisparity);
-
-		const int wsh = SADWindowSize / 2;
-		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
-		const int dmax = nDisparities;
-		const int buf_size = (dmax > 0) ? dmax : 1;
-
-		std::vector<unsigned int> sad32(buf_size);
-		std::vector<unsigned short> sad16_scratch(buf_size);
-		std::vector<unsigned short> subpixel_scratch(7 * 8);
-
-		for (int idx = range.begin(); idx != range.end(); ++idx)
-		{
-			if (!detail::validKeypoint(img_l, img_r, kpts[idx].pt, wsh))
-			{
-				disparity[idx] = FLT_MAX;
-				continue;
-			}
-			const int mrow = static_cast<int>(kpts[idx].pt.y);
-			const int i_feat = static_cast<int>(kpts[idx].pt.x);
-
-			const int drange = std::min(dmax, i_feat-wsh+1);
-
-			const int i_start = i_feat - drange + 1;
-			const int i_end = i_feat;
-
-			std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
-
-			if (drange > 0)
-			{
-				(sad_kernel)(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
-
-				int sad_min0, sad_min1, idx0, idx1;
-				SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &idx0, &idx1);
-				if (idx0 < 0) { disparity[idx] = FLT_MAX; continue; }
-
-				float dispval = static_cast<float>(drange - idx0 - 1);
-
-				bool cons_check_passed = true;
-				if (mycv::detail::needsConsistency(sad_min0,sad_min1,idx1,UNIQUENESS_RATIO))
-				{
-					const int i_feat_rev = i_start + idx0;
-					int sad_min0_rev;
-
-					std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
-					(sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
-
-					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
-					cons_check_passed = (idx0 == (drange - 1));
-				}
-				if (cons_check_passed)
-				{
-					if (subpixel_resolution)
-						(subpixel_kernel)(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
-
-					disparity[idx] = static_cast<float>(-dispval);
-				}
-				else
-					disparity[idx] = static_cast<float>(FLT_MAX);
-			}
-			else
-				disparity[idx] = static_cast<float>(FLT_MAX);
-		}
+		// This public functor can receive arbitrary input; never grant the bound.
+		detail::matchRange(img_l,img_r,kpts,disparity,SADWindowSize,subpixel_resolution,nDisparities,
+			static_cast<std::size_t>(range.begin()),static_cast<std::size_t>(range.end()),
+			detail::selectMatcherKernels(false,SADWindowSize));
 	}
 
 	void SparseStereoBM::sampleCorrelationSAD_SSEParallel(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution, int nDisparities)
