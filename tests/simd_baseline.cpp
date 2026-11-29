@@ -220,7 +220,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
         if(mode=="sad") {
             for(const auto& p:pts) {
                 int x=int(p.pt.x),y=int(p.pt.y);
-                k.sad(a,b,y,x-range+1,x,ws,sad.data(),scratch.data());
+                k.sad(a,b,y,x-range+1,x,x,ws,sad.data(),scratch.data());
                 checksum+=sad[0]+sad[range-1];
             }
         } else if(mode=="subpixel") {
