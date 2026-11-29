@@ -13,6 +13,7 @@
 //
 #include "SparseStereoBM.h"
 #include "KernelBounds.h"
+#include "MatchingRules.h"
 
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__)
 
@@ -814,14 +815,9 @@ namespace mycv
 
 				/* find relative difference between min and second smallest sad value */
 				/* decide if left-right consistency check should be performed */
-				float delta_rel = FLT_MAX;
-				if ((idx1 > -1) && (sad_min0 != 0))
-				{ /* two local minima */
-					delta_rel = static_cast<float>(sad_min1-sad_min0)/sad_min0;
-				}
 
 				bool cons_check_passed = true;
-				if(delta_rel < UNIQUENESS_RATIO)
+				if (mycv::detail::needsConsistency(sad_min0,sad_min1,idx1,UNIQUENESS_RATIO))
 				{ /* left-right check should be performed */
 					int i_feat_rev = i_start + idx0;
 					int sad_min0_rev;

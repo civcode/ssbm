@@ -30,4 +30,12 @@ template<class T> inline Minima localMinima(const T* sad,int count)
     }
     return out;
 }
+// Percent, not a fractional multiplier. Zero-cost ties are ambiguous,
+// while a unique exact zero-cost match is not. Strict threshold comparison.
+inline bool needsConsistency(int best,int second,int secondIndex,int percent)
+{
+    if(secondIndex<0) return false;
+    if(best==0) return second==0;
+    return 100 * (std::int64_t(second)-best) < std::int64_t(percent)*best;
+}
 } }

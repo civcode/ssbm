@@ -249,12 +249,9 @@ namespace mycv
 				if (back_idx0 < 0) { disparity[idx] = FLT_MAX; continue; }
 
 				float dispval = static_cast<float>(drange - back_idx0 - 1);
-				float delta_rel = FLT_MAX;
-				if ((idx1 > -1) && (sad_min0 != 0))
-					delta_rel = static_cast<float>(sad_min1 - sad_min0) / sad_min0;
 
 				bool is_consistency_check_passed = true;
-				if (delta_rel < UNIQUENESS_RATIO)
+				if (mycv::detail::needsConsistency(sad_min0,sad_min1,idx1,UNIQUENESS_RATIO))
 				{
 					const int i_feat_rev = i_start + back_idx0;
 					std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));

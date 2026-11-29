@@ -48,6 +48,7 @@
  */
 
 #include "SparseStereoBM.h"
+#include "MatchingRules.h"
 
 #include <algorithm>
 #include <chrono>
@@ -305,12 +306,9 @@ void sampleCorrelationForced(const cv::Mat& img_l, const cv::Mat& img_r,
 
         /* relative difference between min and second-smallest sad value;
          * below UNIQUENESS_RATIO a left-right consistency check is required */
-        float delta_rel = FLT_MAX;
-        if (idx1 > -1 && sad_min0 != 0)
-            delta_rel = static_cast<float>(sad_min1 - sad_min0) / static_cast<float>(sad_min0);
 
         bool cons_ok = true;
-        if (delta_rel < UNIQUENESS_RATIO)
+        if (mycv::detail::needsConsistency(sad_min0,sad_min1,idx1,UNIQUENESS_RATIO))
         {
             const int i_feat_rev = i_start + idx0;
             std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));

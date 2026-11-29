@@ -2,6 +2,7 @@
 // With no arguments: CTest regression. --bench mode backend window range passes:
 // each invocation times one backend; alternate fresh processes externally.
 #include "SparseStereoBM.h"
+#include "../src/MatchingRules.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -158,6 +159,12 @@ static void checkMinima()
     check({8,2,2,8,2,2,8},1,4);
     check({1,1,5,2,2},0,3);
     check({0,1,0},0,2);
+    using mycv::detail::needsConsistency;
+    require(needsConsistency(100,114,2,15),"14 percent ambiguous");
+    require(!needsConsistency(100,115,2,15),"15 percent strict threshold");
+    require(needsConsistency(0,0,2,15),"zero cost tie");
+    require(!needsConsistency(0,1,2,15),"unique zero cost");
+    require(!needsConsistency(10,10,-1,15),"no competing minimum");
 }
 static void regression(const std::vector<Backend>& backends)
 {

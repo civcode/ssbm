@@ -21,7 +21,7 @@
 #include "tbb/spin_mutex.h"
 
 #define SUB_PIXEL_DISPARITY_WINDOW_SIZE 32
-#define UNIQUENESS_RATIO 15
+#define UNIQUENESS_RATIO 15 // percent relative cost difference (strict threshold)
 
 namespace mycv
 {
