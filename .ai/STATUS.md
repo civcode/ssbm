@@ -8,7 +8,8 @@ Historical benchmarks: benchmarks/report_avx512.md; REPORT_128spike.md (not fres
 Roadmap: .ai/ROADMAP.md
 Standing rules: .ai/PROJECT.md; protocol: .ai/WORKFLOW.md
 Agent handoffs: none; next number 0001 when justified.
-Open user decisions: confirm integration stage and 5-minute per-turn hardware run budget; approve behavior-changing fixes separately.
+Default hardware test budget: 30 minutes per agent turn (approved).
+Open user decisions: confirm integration stage; approve behavior-changing fixes separately.
 Workstation checkout/archive paths and current CPU: confirm during first local turn.
 Next step: Chat AI prepares baseline/test and safety batch; then Tier 2 build/run/benchmark handoff when ready.
 Validation: documentation/source review only; no current workstation measurements.
