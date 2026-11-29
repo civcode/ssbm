@@ -4,11 +4,12 @@
 namespace mycv { namespace detail { namespace {
 // Two 64-candidate ZMM tiles in lockstep: four accumulators share each
 // feature broadcast. Same 5-byte reference-margin contract as sadTile512.
-template<int Rem,bool Small=false>
+template<int Rem,bool Small=false,int FixedWS=0>
 inline void sadTile128x2(const unsigned char* feat,std::size_t fs,
                          const unsigned char* ref,std::size_t rs,
                          int ws,unsigned* dst)
 {
+    if constexpr(FixedWS) ws=FixedWS;
     using S=SadVec<512>;
     const auto z=S::zero();
     const int main=ws&~3,chunk=65535/(ws*255);

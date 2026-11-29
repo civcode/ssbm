@@ -143,6 +143,7 @@ static void checkSobel(const std::vector<Backend>& backends,const cv::Mat& src,i
 static void printVariants()
 {
     std::printf("sliding_avx2=%d sliding_avx512=%d wide512=%d\n",SSBM_SAD_SLIDING_AVX2,SSBM_SAD_SLIDING_AVX512,SSBM_SAD_WIDE512);
+    std::printf("exact_avx2=%d fixed512=%d\n",SSBM_SAD_EXACT_AVX2,SSBM_SAD_FIXED512);
     std::printf("subpixel_sse2_register=%d subpixel_avx2_register=%d subpixel_avx512_id=%d sobel_avx2_pack=%d sobel_avx512_narrow=%d\n",
         SSBM_SUBPIXEL_SSE2_REGISTER,SSBM_SUBPIXEL_AVX2_REGISTER,SSBM_SUBPIXEL_AVX512_ID,SSBM_SOBEL_AVX2_PACK,SSBM_SOBEL_AVX512_NARROW);
 }

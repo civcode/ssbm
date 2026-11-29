@@ -156,6 +156,10 @@ Configure with `-DSSBM_AVX512_SAD_VARIANT=LEGACY|TAILS|FULL` in separate build d
 
 For comparisons across ranges, append a common placement range to `simd_baseline --bench ...` (e.g. `--bench sad avx512 15 120 100 128` and `--bench sad avx512 15 128 100 128`). This holds keypoint coordinates fixed across the range comparison; compare each candidate to the same-range control to isolate its effect. Without the optional argument, historical workload placement is unchanged.
 
+### Further AVX2 partial and AVX512 window tuning
+
+`SSBM_SAD_EXACT_AVX2` (OFF pending measurement) supersedes the eight-only sliding option when enabled. Counts 1..7 use fixed-length safe loads and stores, counts 9..15 use overlapping groups of eight (overlap results are identical). No extra readable bytes are assumed. `SSBM_SAD_FIXED512` (OFF pending measurement) specializes windows 15,17,21,31 in 16/32/64/128-wide SAD tiles, retaining generic implementations for other windows. Both preserve the full corrected matching contract; the earlier AVX512 sliding and wide-tile options remain ON. Compare independent controls before selecting defaults.
+
 ### Subpixel and Sobel candidates
 
 The subpixel register path accumulates seven costs independently, reduces only at the end, and writes the legacy modulo-65536 scratch format. Exact-width loads are used for 8/16/24/32-column windows. The AVX512 PAIR variant combines two rows in one ZMM register for widths 24/32. All current variants select using full-precision costs; legacy wide paths are replaced by the register implementation. Both Sobel packing variants use the corrected fourth-row gradient and preserve scalar tail coverage.

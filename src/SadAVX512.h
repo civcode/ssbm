@@ -60,11 +60,12 @@ template<int Bits> inline void sadFlush(unsigned* dst, typename SadVec<Bits>::V 
 // Rem=3 uses an overlapping 4-byte group and subtracts the duplicate.
 // Chunk bound is based on true ws pixels; modular intermediate additions
 // are valid because the corrected sum is <=65535 at each row boundary.
-template<int Bits, int Rem, bool Small=false>
+template<int Bits, int Rem, bool Small=false, int FixedWS=0>
 inline void sadTile512(const unsigned char* feat, std::size_t fs,
                        const unsigned char* ref, std::size_t rs,
                        int ws, unsigned* dst)
 {
+    if constexpr (FixedWS) ws=FixedWS;
     using S = SadVec<Bits>;
     using V = typename S::V;
     const V z = S::zero();

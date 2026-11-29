@@ -33,6 +33,10 @@
 #endif
 #include "SadAVX512.h"
 #include "SadWide512.h"
+#include "SadFixed512.h"
+#ifndef SSBM_SAD_FIXED512
+#define SSBM_SAD_FIXED512 0
+#endif
 #ifndef SSBM_SAD_WIDE512
 #define SSBM_SAD_WIDE512 1
 #endif
@@ -177,10 +181,18 @@ namespace mycv
 #if SSBM_AVX512_SAD_VARIANT == 2
 #if SSBM_SAD_WIDE512
 		for (; d + 128 <= drange; d += 128)
+#if SSBM_SAD_FIXED512
+			detail::sadFixed128x2(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#else
 			detail::sadTile128x2(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
 #endif
+#endif
 		for (; d + 64 <= drange; d += 64)
+#if SSBM_SAD_FIXED512
+			detail::sadFixed512<512>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#else
 			detail::sadTile512<512>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#endif
 #else
 		/*
 		* VDBPSADBW consumes four horizontal pixels at once.
@@ -315,11 +327,19 @@ namespace mycv
 #endif // legacy 64-wide body
 #if SSBM_AVX512_SAD_VARIANT >= 1
 		if (d + 32 <= drange) {
+#if SSBM_SAD_FIXED512
+			detail::sadFixed512<256>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#else
 			detail::sadTile512<256>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#endif
 			d += 32;
 		}
 		if (d < drange)
+#if SSBM_SAD_FIXED512
+			detail::sadFixed512<128>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#else
 			detail::sadTile512<128>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#endif
 #else
 		/*
 		* drange is a multiple of 16.
