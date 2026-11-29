@@ -34,7 +34,7 @@
 #include "SadAVX512.h"
 #include "SadWide512.h"
 #ifndef SSBM_SAD_WIDE512
-#define SSBM_SAD_WIDE512 0
+#define SSBM_SAD_WIDE512 1
 #endif
 
 #ifndef SSBM_AVX512_SAD_VARIANT

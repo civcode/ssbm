@@ -21,7 +21,7 @@
 #include "SadPartial.h"
 #include "SadSlidingPartial.h"
 #ifndef SSBM_SAD_SLIDING_AVX2
-#define SSBM_SAD_SLIDING_AVX2 1
+#define SSBM_SAD_SLIDING_AVX2 0
 #endif
 #include "SubpixelSIMD.h"
 #include "SobelSIMD.h"
