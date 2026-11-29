@@ -181,7 +181,7 @@ static void regression(const std::vector<Backend>& backends)
             cv::Mat a=pa(cv::Rect(strided?3:0,0,W,H)), b=pb(cv::Rect(strided?5:0,0,W,H));
             for(int pattern:{0,1,2}) {
                 fill(a,b,pattern);
-                for(int range:{16,32,48,64,80,96,112,128,144}) {
+                for(int range:{1,2,7,8,15,16,17,24,31,32,48,64,80,96,112,120,128,144}) {
                     if(ws>=255 && range!=16) continue;
                     // Main path at left boundary, with exact 16..128 candidates.
                     checkSad(backends,a,b,h,h,h+range-1,ws,range);
@@ -191,6 +191,8 @@ static void regression(const std::vector<Backend>& backends)
                     // Last row and last logical pixel: catches hidden SIMD overreads.
                     int start=W-h-range;
                     checkSad(backends,a,b,H-h-1,start,start+range/2,ws,range);
+                    // Reverse-style feature to the left of the SIMD tail.
+                    checkSad(backends,a,b,H-h-1,start,start,ws,range);
                 }
             }
         }
@@ -269,7 +271,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     if(argc!=7) throw std::runtime_error("usage: simd_baseline --bench sad|subpixel|sobel|matcher|matcher-sub scalar|sse2|avx2|avx512 window range passes");
     std::string mode=argv[2], name=argv[3];
     int ws=std::stoi(argv[4]), range=std::stoi(argv[5]), passes=std::stoi(argv[6]);
-    require(range>=16 && range<=256 && range%16==0 && passes>0 && passes<=10000,"invalid range/passes");
+    require(range>=1 && range<=256 && passes>0 && passes<=10000,"invalid range/passes");
     auto it=std::find_if(backends.begin(),backends.end(),[&](const Backend& k){return name==k.name;});
     if(it==backends.end()) { std::fprintf(stderr,"SKIP: requested backend %s unavailable\n",name.c_str()); return 77; }
     const Backend k=*it;
@@ -293,7 +295,8 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     std::array<unsigned short,56> sub{};
     std::vector<float> disps;
     const bool matcher=mode=="matcher" || mode=="matcher-sub";
-    SparseStereoBM bm(mode=="sad"||matcher?ws:15,range,mode=="matcher-sub");
+    require(!matcher || range%8==0,"matcher range must be a multiple of 8");
+    SparseStereoBM bm(mode=="sad"||matcher?ws:15,(range+7)&~7,mode=="matcher-sub");
     if(matcher) {
         require(name!="scalar","matcher does not expose a forced scalar backend");
         // The selection is process-local and never enables unsupported ISA state.

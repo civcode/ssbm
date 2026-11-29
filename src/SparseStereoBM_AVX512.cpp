@@ -18,6 +18,7 @@
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__)
 
 #include <immintrin.h>
+#include "SadPartial.h"
 #include "SubpixelSIMD.h"
 #include "SobelSIMD.h"
 #ifndef SSBM_SOBEL_AVX512_NARROW
@@ -116,12 +117,24 @@ namespace mycv
 
 	void SparseStereoBM::computeSADvector_AVX512(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
-		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, true);
+		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws);
 		(void)sad16;
 
 		const int wsh = sad_ws / 2;
 		const int drange = abs(i_end - i_start) + 1;
 		const int h_shift = abs(i_feat - i_start);
+
+		// Preserve the measured vector core; handle the final 1..15
+		// candidates with exact-width loads and stores. Prefix recursion
+		// is at most one level, and uses the original feature centre.
+		if (const int partial = drange & 15) {
+			const int prefix = drange - partial;
+			if (prefix) computeSADvector_AVX512(img_feat,img_ref,mrow,i_start,i_start+prefix-1,i_feat,sad_ws,sad32,sad16);
+			const auto* fp = img_feat.ptr<uchar>(mrow-wsh) + i_start-wsh+h_shift;
+			const auto* rp = img_ref.ptr<uchar>(mrow-wsh) + i_start-wsh+prefix;
+			detail::sadPartial(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,sad32+prefix);
+			return;
+		}
 		// The sliding-SAD instructions read up to five unused bytes beyond
 		// the last logical candidate. Use the exact-width SSE2 path at a row edge.
 		if ((sad_ws >= 4 && std::int64_t(i_start) + drange - 1 + wsh + 5 >= img_ref.cols))
@@ -752,7 +765,6 @@ namespace mycv
 			return;
 		}
 
-		int ndisp;
 		int mrow;
 		int wsh = SADWindowSize/2;
 		int drange;
@@ -764,8 +776,7 @@ namespace mycv
 		disparity.clear();
 		disparity.resize(kpts.size());
 
-		/* round maxDisparity to closest factor of 16 */
-		int dmax = (_nDisparities>>4)<<4;
+		const int dmax = _nDisparities;
 
 		/* Reusable scratch buffers, allocated once for the whole run and sized to the
 		 * largest possible disparity range (dmax). This replaces the per-keypoint
@@ -785,17 +796,7 @@ namespace mycv
 			mrow = static_cast<int>(kpts[idx].pt.y);
 			i_feat = static_cast<int>(kpts[idx].pt.x);
 
-			ndisp = (i_feat-wsh) >> 4;  //divide by 16
-			drange = ndisp << 4;        //max possible range concerning left image border
-			if(drange > dmax)
-			{
-				ndisp = dmax>>4;      //defined number of disparity levels
-				drange = dmax;        //drange is min of (drange,dmax)
-			}
-			if(drange < 0)
-			{
-				drange = 0;          //keypoint too close to the left image border
-			}
+			drange = std::min(dmax, i_feat-wsh+1);
 
 			i_start = i_feat-drange+1;
 			i_end = i_feat;

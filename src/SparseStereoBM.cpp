@@ -36,7 +36,7 @@ namespace mycv
 		const int i_feat, const int sad_ws,
 		unsigned int* sad32, unsigned short* sad16)
 	{
-		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, false);
+		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws);
 		(void)sad16;
 		const int wsh = sad_ws / 2;
 		const int drange = std::abs(i_end - i_start) + 1;
@@ -205,7 +205,7 @@ namespace mycv
 
 		const int wsh = SADWindowSize / 2;
 		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
-		const int dmax = (_nDisparities >> 4) << 4;
+		const int dmax = _nDisparities;
 		const int buf_size = (dmax > 0) ? dmax : 1;
 
 		disparity.clear();
@@ -225,15 +225,7 @@ namespace mycv
 			const int mrow = static_cast<int>(kpts[idx].pt.y);
 			const int i_feat = static_cast<int>(kpts[idx].pt.x);
 
-			int ndisp = (i_feat - wsh) >> 4;
-			int drange = ndisp << 4;
-			if (drange > dmax)
-			{
-				ndisp = dmax >> 4;
-				drange = dmax;
-			}
-			if (drange < 0)
-				drange = 0;
+			const int drange = std::min(dmax, i_feat-wsh+1);
 
 			const int i_start = i_feat - drange + 1;
 			const int i_end = i_feat;

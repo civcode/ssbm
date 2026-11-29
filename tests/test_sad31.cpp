@@ -26,7 +26,7 @@ int main(int argc, char** argv)
 		SADWS = std::atoi(argv[1]);
 		if (SADWS <= 0) SADWS = 31;
 	}
-	const int NDISP = 120;     // %8==0; dmax rounds to 112
+	const int NDISP = 120;     // exact candidate count, including disparity zero
 	const bool subpixel = (argc > 2 && std::string(argv[2]) == "sub");
 
 	cv::Mat left(H, W, CV_8UC1), right(H, W, CV_8UC1);

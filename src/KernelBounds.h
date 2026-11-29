@@ -11,14 +11,13 @@ namespace mycv { namespace detail {
 // The legacy API uses i_start plus abs(i_feat-i_start) as the feature centre.
 // Keep that interpretation, but validate the actual footprint before loading.
 inline void checkSad(const cv::Mat& feat, const cv::Mat& ref, int y,
-                     int start, int end, int center, int ws, bool simd)
+                     int start, int end, int center, int ws)
 {
     CV_Assert(ws > 0 && ws <= 257 && (ws & 1));
     CV_Assert(feat.type() == CV_8UC1 && ref.type() == CV_8UC1);
     const std::int64_t range = std::abs(std::int64_t(end) - start) + 1;
     const std::int64_t fc = std::int64_t(start) + std::abs(std::int64_t(center) - start);
     const int h = ws / 2;
-    CV_Assert(!simd || (range % 16 == 0));
     CV_Assert(range <= INT_MAX && std::abs(std::int64_t(center) - start) <= INT_MAX);
     CV_Assert(y >= h && y < feat.rows - h && y < ref.rows - h);
     CV_Assert(std::int64_t(start) >= h && std::int64_t(start) + range - 1 + h < ref.cols);

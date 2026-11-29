@@ -9,7 +9,7 @@ int main(int argc, char** argv)
 {
 	const int W = 320, H = 240;
 	const int SADWS = 15;      // odd, as required
-	const int NDISP = 120;     // %8==0; dmax rounds to 112 (exercises (>>4)<<4)
+	const int NDISP = 120;     // exact candidate count, including disparity zero
 	const bool subpixel = (argc > 1 && std::string(argv[1]) == "sub");
 	const int prefilter = (argc > 2 && std::string(argv[2]) == "pre") ? 1 : 0;
 

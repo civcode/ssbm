@@ -142,14 +142,12 @@ int main(int argc, char** argv)
 	unsigned sink = 0;
 	for (int ndisp = 64; ndisp <= 240; ndisp += 16)
 	{
-		const int dmax = (ndisp >> 4) << 4; // round to multiple of 16, as in the body
+		const int dmax = ndisp;
 
 		for (size_t i = 0; i < npts; i++)
 		{
 			const int x = (int)kpts[i].pt.x;
-			int drange = (x - wsh) >> 4 << 4;
-			if (drange > dmax)
-				drange = dmax;
+			int drange = std::max(0,std::min(dmax,x-wsh+1));
 			kp[i] = KP{ (int)kpts[i].pt.y, x - drange + 1, x, x, drange };
 		}
 

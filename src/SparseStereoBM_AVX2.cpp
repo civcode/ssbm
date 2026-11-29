@@ -18,6 +18,7 @@
 #ifdef __AVX2__
 
 #include <immintrin.h>
+#include "SadPartial.h"
 #include "SubpixelSIMD.h"
 #include "SobelSIMD.h"
 #ifndef SSBM_SOBEL_AVX2_PACK
@@ -327,12 +328,24 @@ namespace mycv
 
 	void SparseStereoBM::computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
-		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, true);
+		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws);
 		(void)sad16;
 
 		const int wsh = sad_ws / 2;
 		const int drange = (i_end >= i_start) ? (i_end - i_start + 1) : (i_start - i_end + 1);
 		const int h_shift = (i_feat >= i_start) ? (i_feat - i_start) : (i_start - i_feat);
+
+		// Preserve the measured vector core; handle the final 1..15
+		// candidates with exact-width loads and stores. Prefix recursion
+		// is at most one level, and uses the original feature centre.
+		if (const int partial = drange & 15) {
+			const int prefix = drange - partial;
+			if (prefix) computeSADvector_AVX2(img_feat,img_ref,mrow,i_start,i_start+prefix-1,i_feat,sad_ws,sad32,sad16);
+			const auto* fp = img_feat.ptr<uchar>(mrow-wsh) + i_start-wsh+h_shift;
+			const auto* rp = img_ref.ptr<uchar>(mrow-wsh) + i_start-wsh+prefix;
+			detail::sadPartial(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,sad32+prefix);
+			return;
+		}
 		// The sliding-SAD instructions read up to five unused bytes beyond
 		// the last logical candidate. Use the exact-width SSE2 path at a row edge.
 		if (sad_ws == 3 || (sad_ws >= 4 && std::int64_t(i_start) + drange - 1 + wsh + 5 >= img_ref.cols))
@@ -762,7 +775,7 @@ namespace mycv
 			return;
 		}
 
-		const int dmax = (_nDisparities >> 4) << 4;
+		const int dmax = _nDisparities;
 		const int wsh = SADWindowSize / 2;
 		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
 		const int buf_size = (dmax > 0) ? dmax : 1;
@@ -784,15 +797,7 @@ namespace mycv
 			const int mrow = static_cast<int>(kpts[idx].pt.y);
 			const int i_feat = static_cast<int>(kpts[idx].pt.x);
 
-			int ndisp = (i_feat - wsh) >> 4;
-			int drange = ndisp << 4;
-			if (drange > dmax)
-			{
-				ndisp = dmax >> 4;
-				drange = dmax;
-			}
-			if (drange < 0)
-				drange = 0;
+			const int drange = std::min(dmax, i_feat-wsh+1);
 
 			const int i_start = i_feat - drange + 1;
 			const int i_end = i_feat;

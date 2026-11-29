@@ -181,14 +181,12 @@ static void bench_sad(int iters, int sadws, int W, int H,
 
 	for (int ndisp = 64; ndisp <= 240; ndisp += 16)
 	{
-		const int dmax = (ndisp >> 4) << 4; // round to multiple of 16, as in the body
+		const int dmax = ndisp;
 
 		for (size_t i = 0; i < kp.size(); i++)
 		{
 			const int x = (int)kpts[i].pt.x;
-			int drange = (x - wsh) >> 4 << 4;
-			if (drange > dmax)
-				drange = dmax;
+			int drange = std::max(0,std::min(dmax,x-wsh+1));
 			kp[i] = KP{ (int)kpts[i].pt.y, x - drange + 1, x, x, drange };
 		}
 
@@ -277,7 +275,7 @@ static void bench_subpixel(int iters, int sadws,
                            int ndisp)
 {
 	const int wsh = sadws / 2;
-	const int dmax = (ndisp >> 4) << 4;
+	const int dmax = ndisp;
 	const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE; // 32
 
 	// per-keypoint initial dispval, exactly as the matcher derives it
@@ -288,11 +286,7 @@ static void bench_subpixel(int iters, int sadws,
 	for (size_t i = 0; i < kpts.size(); i++)
 	{
 		const int x = (int)kpts[i].pt.x;
-		int drange = (x - wsh) >> 4 << 4;
-		if (drange > dmax)
-			drange = dmax;
-		if (drange < 0)
-			drange = 0;
+		int drange = std::max(0,std::min(dmax,x-wsh+1));
 		const int i_start = x - drange + 1;
 		if (drange > 0)
 		{

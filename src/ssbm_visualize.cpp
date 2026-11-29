@@ -261,8 +261,7 @@ void sampleCorrelationForced(const cv::Mat& img_l, const cv::Mat& img_r,
     const int wsh = sad_ws / 2;
     const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
 
-    /* round maxDisparity to closest factor of 16 (as in the library) */
-    const int dmax = (nDisparities >> 4) << 4;
+    const int dmax = nDisparities;
     const int buf = (dmax > 0) ? dmax : 1;
 
     std::vector<unsigned int> sad32(buf);
@@ -277,11 +276,11 @@ void sampleCorrelationForced(const cv::Mat& img_l, const cv::Mat& img_r,
         const int mrow = static_cast<int>(kpts[idx].pt.y);
         const int i_feat = static_cast<int>(kpts[idx].pt.x);
 
-        int drange = ((i_feat - wsh) >> 4) << 4; // max range w.r.t. left border
-        if (drange > dmax)
-            drange = dmax;
-        if (drange < 0)
-            drange = 0; // keypoint too close to the left image border
+        if (i_feat<wsh || i_feat>=std::min(img_l.cols,img_r.cols)-wsh ||
+            mrow<wsh || mrow>=std::min(img_l.rows,img_r.rows)-wsh) {
+            disparity[idx]=FLT_MAX; continue;
+        }
+        const int drange = std::min(dmax,i_feat-wsh+1);
 
         const int i_start = i_feat - drange + 1;
         const int i_end = i_feat;
