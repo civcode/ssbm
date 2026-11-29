@@ -121,6 +121,20 @@ diff out.txt tests/expected/seq_base.txt      # (pick the matching file)
 Note: the test binary takes `argv[1]` ("sub") and `argv[2]` ("pre") separately,
 so prefilter-only runs need a dummy first argument (`x pre`).
 
+## SIMD baseline and safety tests
+
+`simd_baseline` (also registered with CTest) verifies exact SAD outputs against an independent scalar oracle and checks legacy subpixel costs, row boundaries and strided images. A single fresh process can measure an available backend on a fixed 640x480/1000-point workload:
+
+```sh
+./build_seq/simd_baseline
+./build_seq/simd_baseline --bench sad avx512 15 48 20
+./build_seq/simd_baseline --bench subpixel avx2 32 128 20
+./build_seq/simd_baseline --bench sobel sse2 15 128 20
+./build_seq/simd_baseline --bench matcher-sub avx512 15 128 20
+```
+
+The arguments are operation, backend, window, disparity range and passes. SAD uses the exact candidate range; matcher ranges are capped at that value (all generated keypoints have sufficient left margin). Sobel ignores window/range; subpixel ignores range except for workload placement. Alternate at least three fresh runs of each compared backend and report median and spread; a single timing is not proof of improvement. Unavailable backends exit with code 77 rather than reporting fallback timings under the requested name. Low-level ISA-specific functions require a successful corresponding `cpuHas*()` check before direct calls when compiled for that ISA; normal matcher dispatch handles detection. For invalid shifted subpixel footprints refinement is skipped, retaining integer disparity. This safety behavior can change legacy border outputs. Raw-image subpixel costs still wrap modulo 65536 pending a separate correctness change.
+
 ## Benchmarks (SSE vs AVX2)
 
 Results are reported in [`benchmarks/report.md`](benchmarks/report.md)
@@ -159,8 +173,7 @@ Two bench executables (built into every config):
 - `bench_sad_kernels [iters=20] [sadws=15] [npts=1000] [W=640 H=480]` —
   direct A/B of `computeSADvector` (SSE) vs `computeSADvector_AVX2` (AVX2),
   computing the SAD vector for all 1000 keypoints per run, over the same
-  `nDisparities` sweep. Only meaningful in AVX2 builds (with
-  `USE_AVX2=OFF` the `_AVX2` kernel forwards to SSE); verifies the outputs
+  `nDisparities` sweep. Only meaningful in AVX2 builds (unavailable AVX2 exits with code 77); verifies the outputs
   are bit-exact.
 
 Typical results (medians, this machine: AVX2 CPU, Release):

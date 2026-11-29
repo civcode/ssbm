@@ -55,7 +55,7 @@ Caps detect()
     return caps;
 }
 const Caps& caps() { static const Caps result = detect(); return result; }
-bool enabled(const char* name)
+[[maybe_unused]] bool enabled(const char* name)
 {
     const char* v = std::getenv(name);
     if (!v) return true;

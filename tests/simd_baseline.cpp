@@ -143,6 +143,11 @@ static void regression(const std::vector<Backend>& backends)
             }
         }
     }
+    cv::Mat interior(96,128,CV_8UC1), other(96,128,CV_8UC1);
+    for(int pattern:{0,1,2}) {
+        fill(interior,other,pattern);
+        for(int w:{8,16,24,32}) checkSub(backends,interior,other,48,64,w,8);
+    }
     cv::Mat a(40,160,CV_8UC1), b(40,160,CV_8UC1); fill(a,b,0);
     for(const auto& k:backends) {
         unsigned out[16]{}; unsigned short scratch[16]{};
@@ -203,7 +208,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     } else if(mode=="subpixel") {
         auto p=pts[0].pt; checkSub({k},a,b,int(p.y),int(p.x),ws,8);
     }
-    std::printf("mode=%s actual_backend=%s size=%dx%d points=%d window=%d exact_range=%d passes=%d seed=987654321 tbb=%d\n",mode.c_str(),k.name,W,H,N,ws,range,passes,
+    std::printf("mode=%s actual_backend=%s size=%dx%d points=%d window=%d range_arg=%d passes=%d seed=987654321 tbb=%d\n",mode.c_str(),k.name,W,H,N,ws,range,passes,
 #ifdef HAVE_TBB
                 1
 #else

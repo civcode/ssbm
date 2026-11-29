@@ -801,17 +801,23 @@ namespace mycv
 
 	void SparseStereoBM::computeSADvector_AVX512(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
-		computeSADvector_AVX2(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+		if (cpuHasAVX2()) computeSADvector_AVX2(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+		else if (cpuHasSSE2()) computeSADvector_SSE(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+		else computeSADvector(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
 	}
 
 	void SparseStereoBM::computeSubpixelDisparity_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
 	{
-		computeSubpixelDisparity_AVX2(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+		if (cpuHasAVX2()) computeSubpixelDisparity_AVX2(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+		else if (cpuHasSSE2()) computeSubpixelDisparity_SSE(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+		else computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
 	}
 
 	void SparseStereoBM::prefilterXSobel_AVX512(const cv::Mat& src, cv::Mat& dst, int ftzero)
 	{
-		prefilterXSobel_AVX2(src, dst, ftzero);
+		if (cpuHasAVX2()) prefilterXSobel_AVX2(src, dst, ftzero);
+		else if (cpuHasSSE2()) prefilterXSobel_SSE(src, dst, ftzero);
+		else prefilterXSobel(src, dst, ftzero);
 	}
 
 	void SparseStereoBM::sampleCorrelationSAD_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)

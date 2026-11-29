@@ -185,9 +185,9 @@ int main()
 		for (int x = 168; x < 180; x++)
 			right.at<uchar>(y, x) = (uchar)(60 + ((x * 7 + y * 3) % 195));
 
-	printf("bench_kernels: cpuHasAVX2()=%d, __AVX2__=%d (build with USE_AVX2=OFF makes _AVX2 forward to SSE)\n",
+	printf("bench_kernels: cpuHasAVX2()=%d, avx2_build=%d\n",
 		mycv::cpuHasAVX2() ? 1 : 0,
-#if defined(__AVX2__)
+#if defined(SSBM_USE_AVX2)
 		1
 #else
 		0

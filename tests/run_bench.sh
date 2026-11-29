@@ -25,10 +25,19 @@ build_cfg()
 	cmake --build "$dir" -j "$JOBS" > /dev/null
 }
 
-build_cfg build_seq
-build_cfg build_seq_sse -DUSE_AVX2=OFF
-build_cfg build_tbb     -DUSE_TBB=ON
-build_cfg build_tbb_sse -DUSE_TBB=ON -DUSE_AVX2=OFF
+build_cfg build_seq     -DUSE_AVX2=ON -DUSE_AVX512=OFF -DUSE_TBB=OFF
+build_cfg build_seq_sse -DUSE_AVX2=OFF -DUSE_AVX512=OFF -DUSE_TBB=OFF
+build_cfg build_tbb     -DUSE_AVX2=ON -DUSE_AVX512=OFF -DUSE_TBB=ON
+build_cfg build_tbb_sse -DUSE_TBB=ON -DUSE_AVX2=OFF -DUSE_AVX512=OFF
+
+run_or_skip()
+{
+	if "$@"; then return 0; else
+		code=$?
+		[ "$code" -eq 77 ] && return 0
+		return "$code"
+	fi
+}
 
 run_mode()
 {
@@ -43,14 +52,14 @@ echo
 echo "==============================================================================="
 echo " 1. KERNEL A/B  (build_seq; medians, both variants in one binary)"
 echo "============================================================================="
-./build_seq/bench_kernels
+run_or_skip ./build_seq/bench_kernels
 
 # --- SAD kernel A/B over all 1000 keypoints (needs the AVX2 build) -----------
 echo
 echo "==============================================================================="
 echo " 2. SAD KERNEL A/B  computeSADvector SSE vs AVX2, 1000 kpts, ndisp 64..240"
 echo "============================================================================="
-./build_seq/bench_sad_kernels 20
+run_or_skip ./build_seq/bench_sad_kernels 20
 
 # --- end-to-end A/B at three image sizes --------------------------------------
 for spec in "320 240 300" "640 480 150" "1280 960 50"; do

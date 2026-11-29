@@ -69,9 +69,9 @@ namespace mycv
 		const bool use_avx512 = cpuHasAVX512();
 		const bool use_avx2 = !use_avx512 && cpuHasAVX2();
 		const SadFn sad_kernel = use_avx512 ? &SparseStereoBM::computeSADvector_AVX512
-			: (use_avx2 ? &SparseStereoBM::computeSADvector_AVX2 : &SparseStereoBM::computeSADvector_SSE);
+			: (use_avx2 ? &SparseStereoBM::computeSADvector_AVX2 : cpuHasSSE2() ? &SparseStereoBM::computeSADvector_SSE : &SparseStereoBM::computeSADvector);
 		const SubpixelFn subpixel_kernel = use_avx512 ? &SparseStereoBM::computeSubpixelDisparity_AVX512
-			: (use_avx2 ? &SparseStereoBM::computeSubpixelDisparity_AVX2 : &SparseStereoBM::computeSubpixelDisparity_SSE);
+			: (use_avx2 ? &SparseStereoBM::computeSubpixelDisparity_AVX2 : cpuHasSSE2() ? &SparseStereoBM::computeSubpixelDisparity_SSE : &SparseStereoBM::computeSubpixelDisparity);
 
 		const int wsh = SADWindowSize / 2;
 		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;

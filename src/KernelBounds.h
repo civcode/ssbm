@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <climits>
+#include <cstdlib>
 
 namespace mycv { namespace detail {
 
