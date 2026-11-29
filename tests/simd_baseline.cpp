@@ -143,10 +143,27 @@ static void printVariants()
     std::printf("subpixel_sse2_register=%d subpixel_avx2_register=%d subpixel_avx512_id=%d sobel_avx2_pack=%d sobel_avx512_narrow=%d\n",
         SSBM_SUBPIXEL_SSE2_REGISTER,SSBM_SUBPIXEL_AVX2_REGISTER,SSBM_SUBPIXEL_AVX512_ID,SSBM_SOBEL_AVX2_PACK,SSBM_SOBEL_AVX512_NARROW);
 }
+static void checkMinima()
+{
+    auto check=[](std::vector<unsigned> a,int first,int second) {
+        int v0,v1,i0,i1;
+        SparseStereoBM::findLocalMinima(a.data(),static_cast<int>(a.size()),&v0,&v1,&i0,&i1);
+        require(i0==first && i1==second,"minimum indices");
+        require(v0==(first<0?INT_MAX:int(a[first])) && v1==(second<0?INT_MAX:int(a[second])),"minimum costs");
+    };
+    check({},-1,-1); check({5},-1,-1); check({3,3,3},-1,-1);
+    check({5,4,3},2,-1); check({3,4,5},0,-1);
+    check({9,1,9,2,9,7,9},1,3);
+    check({9,2,9,4,9,1,9},5,1);
+    check({8,2,2,8,2,2,8},1,4);
+    check({1,1,5,2,2},0,3);
+    check({0,1,0},0,2);
+}
 static void regression(const std::vector<Backend>& backends)
 {
     for(const auto& k:backends) std::printf("testing backend=%s\n",k.name);
     printVariants();
+    checkMinima();
 #ifdef SSBM_AVX512_SAD_VARIANT
     std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
 #endif

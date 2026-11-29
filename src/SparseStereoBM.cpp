@@ -1,5 +1,6 @@
 #include "SparseStereoBM.h"
 #include "KernelBounds.h"
+#include "MatchingRules.h"
 #include <opencv2/opencv.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -21,64 +22,8 @@ namespace mycv
 	template <class T>
 	void SparseStereoBM::findLocalMinima(T* sad, const int drange, int* _min0, int* _min1, int* _idx0, int* _idx1)
 	{
-		/*-------------------------------------------------------
-		 * Find the local minima in the array sad
-		 * min0 smallest value in sad; at idx0
-		 * min1 second smallest value in sad; at idx1
-		 * that qualifies as local minima
-		 * i.e. sad[idx-1]>sad[idx] && sad[idx+1]>sad[idx]
-		 * -------------------------------------------------------*/
-
-		T min0 = sad[0], min1 = std::numeric_limits<T>::max();
-		int idx0 = -1, idx1 = -1;
-
-		/* deal with first point of sad */
-		if (sad[1] > sad[0])
-		{
-			min1 = min0;
-			idx1 = idx0;
-			min0 = sad[0];
-			idx0 = 0;
-		}
-		for (int i = 1; i < drange - 1; i++)
-		{
-			if ((sad[i - 1] > sad[i]) && (sad[i + 1] > sad[i]))
-			{
-				if (sad[i] < min0)
-				{
-					min1 = min0;
-					idx1 = idx0;
-					min0 = sad[i];
-					idx0 = i;
-				}
-				else
-				{
-					min1 = sad[i];
-					idx1 = i;
-				}
-			}
-		}
-		/* deal with last point of sad */
-		if (sad[drange - 2] > sad[drange - 1])
-		{
-			if (sad[drange - 1] < min0)
-			{
-				min1 = min0;
-				idx1 = idx0;
-				min0 = sad[drange - 1];
-				idx0 = drange - 1;
-			}
-			else if (sad[drange - 1] < min1)
-			{
-				min1 = sad[drange - 1];
-				idx1 = drange - 1;
-			}
-		}
-
-		(*_min0) = static_cast<int>(min0);
-		(*_min1) = static_cast<int>(min1);
-		(*_idx0) = idx0;
-		(*_idx1) = idx1;
+		const auto m = detail::localMinima(sad,drange);
+		*_min0=m.first; *_min1=m.second; *_idx0=m.firstIndex; *_idx1=m.secondIndex;
 	}
 
 	// Explicit instantiation for the only currently-used type across translation units.
@@ -301,6 +246,7 @@ namespace mycv
 
 				int sad_min0, sad_min1, back_idx0, idx1;
 				findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
+				if (back_idx0 < 0) { disparity[idx] = FLT_MAX; continue; }
 
 				float dispval = static_cast<float>(drange - back_idx0 - 1);
 				float delta_rel = FLT_MAX;

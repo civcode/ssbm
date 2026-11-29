@@ -300,6 +300,7 @@ void sampleCorrelationForced(const cv::Mat& img_l, const cv::Mat& img_r,
         int sad_min0, sad_min1, idx0, idx1;
         SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange,
                                                       &sad_min0, &sad_min1, &idx0, &idx1);
+        if (idx0 < 0) { disparity[idx] = FLT_MAX; continue; }
         float dispval = static_cast<float>(drange - idx0 - 1);
 
         /* relative difference between min and second-smallest sad value;

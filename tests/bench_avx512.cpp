@@ -300,7 +300,7 @@ static void bench_subpixel(int iters, int sadws,
 			SparseStereoBM::computeSADvector_SSE(l, r, (int)kpts[i].pt.y, i_start, x, x, sadws, s32.data(), s16.data());
 			int sad_min0, sad_min1, idx0, idx1;
 			SparseStereoBM::findLocalMinima<unsigned int>(s32.data(), drange, &sad_min0, &sad_min1, &idx0, &idx1);
-			dv0[i] = static_cast<float>(drange - idx0 - 1);
+			dv0[i] = idx0 < 0 ? 0.0f : static_cast<float>(drange - idx0 - 1);
 		}
 		else
 		{
