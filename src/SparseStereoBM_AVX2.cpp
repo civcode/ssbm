@@ -414,23 +414,8 @@ namespace mycv
 	}
 
 	//
-	// AVX2 variant of computeSubpixelDisparity().
-	//
-	// For the 32-column window (ipl_ws == 32, the maximum) each row is
-	// processed with a single 32-byte load of each involved row instead of
-	// the SSE version's two 16-byte loads. _mm256_sad_epu8 (SADPD) sums each
-	// group of 8 bytes of a row into its own 32-bit word: bytes 0..7 go to
-	// bits [31:0], bytes 8..15 to bits [95:64], bytes 16..23 to bits
-	// [159:128], bytes 24..31 to bits [223:192] (words 1,3,5,7 are zero).
-	// The SSE version adds BOTH 64-bit halves of each 128-bit SAD result to
-	// slot word 0 (unpacklo/unpackhi_epi64 both land in the low 64 bits),
-	// i.e. a 32-column row contributes the sum of ALL 32 absolute
-	// differences per slot. That is exactly R[31:0]+R[95:64]+R[159:128]+
-	// R[223:192], which is accumulated here. Only word 0 of each slot is
-	// ever read afterwards.
-	//
-	// For ipl_ws <= 16 the exact 128-bit code of the SSE version is used.
-	//
+	// Subpixel uses full-precision register reductions for wide windows.
+	// Legacy narrow-window controls retain safe 16-bit accumulation.
 	void SparseStereoBM::computeSubpixelDisparity_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
 	{
 		(void)sad_min;
@@ -438,19 +423,19 @@ namespace mycv
 		// Legacy 16-bit kernels are safe only through 16x16 (65280).
 		// Wider windows always use the full-precision register implementation.
 		if (SSBM_SUBPIXEL_AVX2_REGISTER || ipl_ws > 16) {
-		if (!ipl_ws) return;
-		const int top = mrow - ipl_ws/2 + 1;
-		const int x = i_feat - ipl_ws/2 + 1;
-		const auto* l = img_l.ptr<uchar>(top) + x;
-		const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
-		const size_t ls = img_l.step[0], rs = img_r.step[0];
-		using Wide = detail::SubAvx2;
-		switch (ipl_ws) {
-		case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
-		case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
-		case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
-		case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
-		}
+			if (!ipl_ws) return;
+			const int top = mrow - ipl_ws/2 + 1;
+			const int x = i_feat - ipl_ws/2 + 1;
+			const auto* l = img_l.ptr<uchar>(top) + x;
+			const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
+			const size_t ls = img_l.step[0], rs = img_r.step[0];
+			using Wide = detail::SubAvx2;
+			switch (ipl_ws) {
+			case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
+			case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
+			case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
+			case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
+			}
 			return;
 		}
 		// Legacy narrow-window kernel (no 16-bit overflow possible).

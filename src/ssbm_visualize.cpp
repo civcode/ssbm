@@ -205,7 +205,7 @@ void computeSubpixelDisparity_scalar(const cv::Mat& img_l, const cv::Mat& img_r,
  * kernel forced to a single implementation. Mirrors the per-keypoint logic of
  * the library's ComputeSampleCorrelation routine
  * (SparseStereoBM::sampleCorrelationSAD): disparity range from the left
- * image border (rounded to a multiple of 16), SAD vector, local minima
+ * image border (clipped to the exact configured count), SAD vector, local minima
  * search, uniqueness-ratio left-right consistency check and the 0.25-px
  * subpixel refinement.
  * -------------------------------------------------------------------------- */

@@ -9,7 +9,7 @@
 //
 // The AVX-512 kernels are bit-exact with their SSE counterparts: they
 // process exactly the same pixel/disparity ranges, in the same order, with
-// the same saturating/rounding arithmetic (u16 wrapping included).
+// the same saturating/rounding arithmetic and full-precision selection.
 //
 #include "SparseStereoBM.h"
 #include "KernelBounds.h"
@@ -342,30 +342,8 @@ namespace mycv
 	}
 
 	//
-	// AVX-512 variant of computeSubpixelDisparity().
-	//
-	// For the wide window (ipl_ws > 16, i.e. 24 or 32 columns) each row is
-	// processed with a single 32-byte (256-bit) load of each involved row,
-	// exactly the data the AVX2 version loads. _mm256_sad_epu8 (SADPD)
-	// sums all 32 bytes but places the four 32-bit sums in the EVEN words:
-	// bytes 0..7 -> W0, bytes 8..15 -> W2, bytes 16..23 -> W4,
-	// bytes 24..31 -> W6 (odd words are zero). The SSE version's
-	// unpacklo/unpackhi pair adds both 32-bit words of every 128-bit block
-	// (W0 + W2, the block's full 16-byte sum) to the slot lane the min
-	// search reads, so a 32-column row contributes the sum of ALL 32
-	// absolute differences. slot_add() reproduces exactly that:
-	// (lo128 + hi128) folds to [W0+W4, W1+W5, W2+W6, W3+W7] and
-	// both[0] + both[2] = (W0+W4) + (W2+W6).
-	// The per-row total is at most 32*255 = 8160 < 2^16, so adding it as
-	// one u16 value per row reproduces the SSE per-row u16 wrapping.
-	//
-	// Bit-exactness: the per-row per-slot contribution (<= 8160) is added
-	// to the slot's u16 lane with _mm_mask_add_epi16, i.e. (slot + total)
-	// mod 2^16 - the same reduction the SSE version's per-block u16 adds
-	// perform (the true row sum mod 65536).
-	//
-	// For ipl_ws <= 16 the exact 128-bit code of the SSE version is used.
-	//
+	// Subpixel uses full-precision register reductions for wide windows.
+	// Legacy narrow-window controls retain safe 16-bit accumulation.
 	void SparseStereoBM::computeSubpixelDisparity_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
 	{
 		(void)sad_min;
@@ -373,23 +351,23 @@ namespace mycv
 		// Legacy 16-bit kernels are safe only through 16x16 (65280).
 		// Wider windows always use the full-precision register implementation.
 		if (SSBM_SUBPIXEL_AVX512_ID || ipl_ws > 16) {
-		if (!ipl_ws) return;
-		const int top = mrow - ipl_ws/2 + 1;
-		const int x = i_feat - ipl_ws/2 + 1;
-		const auto* l = img_l.ptr<uchar>(top) + x;
-		const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
-		const size_t ls = img_l.step[0], rs = img_r.step[0];
+			if (!ipl_ws) return;
+			const int top = mrow - ipl_ws/2 + 1;
+			const int x = i_feat - ipl_ws/2 + 1;
+			const auto* l = img_l.ptr<uchar>(top) + x;
+			const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
+			const size_t ls = img_l.step[0], rs = img_r.step[0];
 #if SSBM_SUBPIXEL_AVX512_ID == 2
-		using Wide = detail::SubAvx512Pair;
+			using Wide = detail::SubAvx512Pair;
 #else
-		using Wide = detail::SubAvx2;
+			using Wide = detail::SubAvx2;
 #endif
-		switch (ipl_ws) {
-		case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
-		case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
-		case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
-		case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
-		}
+			switch (ipl_ws) {
+			case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
+			case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
+			case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
+			case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
+			}
 			return;
 		}
 		// Legacy narrow-window kernel (no 16-bit overflow possible).

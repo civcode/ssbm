@@ -78,7 +78,7 @@ namespace mycv
 		const int disp = static_cast<int>(dispval);
 
 		std::memset(sad16, 0, 7 * 8 * sizeof(ushort));
-    unsigned costs[7] = {};
+		unsigned costs[7] = {};
 
 		for (int m = mrow - wsh + 1; m <= mrow + wsh; m++)
 		{
@@ -110,7 +110,7 @@ namespace mycv
 		}
 
 		for (int i=0; i<7; ++i) sad16[8*i] = static_cast<unsigned short>(costs[i]);
-    unsigned min_sad = costs[6];
+		unsigned min_sad = costs[6];
 		int min_idx = 6;
 		for (int i = 0; i < 6; i++)
 		{

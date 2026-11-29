@@ -280,19 +280,19 @@ namespace mycv
 		// Legacy 16-bit kernels are safe only through 16x16 (65280).
 		// Wider windows always use the full-precision register implementation.
 		if (SSBM_SUBPIXEL_SSE2_REGISTER || ipl_ws > 16) {
-		if (!ipl_ws) return;
-		const int top = mrow - ipl_ws/2 + 1;
-		const int x = i_feat - ipl_ws/2 + 1;
-		const auto* l = img_l.ptr<uchar>(top) + x;
-		const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
-		const size_t ls = img_l.step[0], rs = img_r.step[0];
-		using Wide = detail::SubSse;
-		switch (ipl_ws) {
-		case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
-		case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
-		case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
-		case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
-		}
+			if (!ipl_ws) return;
+			const int top = mrow - ipl_ws/2 + 1;
+			const int x = i_feat - ipl_ws/2 + 1;
+			const auto* l = img_l.ptr<uchar>(top) + x;
+			const auto* r = img_r.ptr<uchar>(top) + x - static_cast<int>(dispval);
+			const size_t ls = img_l.step[0], rs = img_r.step[0];
+			using Wide = detail::SubSse;
+			switch (ipl_ws) {
+			case 8: detail::subpixelRegister<detail::SubSse,8>(l,r,ls,rs,dispval,sad16); break;
+			case 16: detail::subpixelRegister<detail::SubSse,16>(l,r,ls,rs,dispval,sad16); break;
+			case 24: detail::subpixelRegister<Wide,24>(l,r,ls,rs,dispval,sad16); break;
+			case 32: detail::subpixelRegister<Wide,32>(l,r,ls,rs,dispval,sad16); break;
+			}
 			return;
 		}
 		// Legacy narrow-window kernel (no 16-bit overflow possible).
