@@ -35,7 +35,7 @@ and 3D reprojection. This is the memory-improved version of the algorithm:
 - Subpixel minimum selection uses full 32-bit costs (max 32*32*255=261120). The public 56-word scratch remains ABI-compatible: seven low-16-bit costs at offsets 8*i, zero elsewhere, not a full-precision cost API. LEGACY subpixel options are now legacy only for widths <=16; larger widths always use corrected register reductions. Use the pre-D revision for exact historical behavior.
 - Sobel uses the actual fourth row for both scalar and SIMD paths; normal ftzero=31 yields 0..62. Historical byte-cap behavior for nonstandard ftzero>127 is unchanged. Both sequential and TBB match the filtered images when prefiltering is requested.
 
-These are intentional result changes, not bit-exact performance-only changes. The independent reference in tests/MatchingOracle.h and tests/sad31_oracle.cpp defines expected outputs. The previous golden files remain until workstation validation independently agrees; never derive new goldens from the library under test.
+These are intentional result changes, not bit-exact performance-only changes. The independent reference in tests/MatchingOracle.h and tests/sad31_oracle.cpp defines expected outputs. Golden files were migrated from that oracle after workstation comparisons across sequential, SSE-only and TBB builds; see `.ai/reports/report-0004.md`. Never derive new goldens from the library under test.
 
 ## Layout
 

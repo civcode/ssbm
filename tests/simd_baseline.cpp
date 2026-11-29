@@ -227,7 +227,7 @@ static void regression(const std::vector<Backend>& backends)
             cv::Mat a=pa(cv::Rect(strided?3:0,0,W,H)), b=pb(cv::Rect(strided?5:0,0,W,H));
             for(int pattern:{0,1,2}) {
                 fill(a,b,pattern);
-                for(int range:{1,2,7,8,15,16,17,24,31,32,48,64,80,96,112,120,128,144}) {
+                for(int range:{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,48,64,80,96,112,120,128,144}) {
                     if(ws>=255 && range!=16) continue;
                     // Main path at left boundary, with exact 16..128 candidates.
                     checkSad(backends,a,b,h,h,h+range-1,ws,range);
@@ -288,6 +288,17 @@ static void regression(const std::vector<Backend>& backends)
     for(int y=0;y<other.rows;++y) for(int x=0;x<other.cols;++x)
         other.ptr<uchar>(y)[x]=static_cast<uchar>(180+(x*19+y*7)%76);
     for(int w:{24,32}) checkSub(backends,interior,other,48,64,w,8);
+    // This fixture straddles 2*65536: wrapped and full-cost winners differ.
+    for(int y=0;y<other.rows;++y) for(int x=0;x<other.cols;++x)
+        other.ptr<uchar>(y)[x]=static_cast<uchar>(90+(x*19+y*7)%76);
+    const auto costs=subOracle(interior,other,48,64,32,8);
+    int fullBest=6, wrappedBest=6;
+    for(int i=0;i<6;++i) {
+        if(costs[i]<costs[fullBest]) fullBest=i;
+        if((costs[i]&65535u)<(costs[wrappedBest]&65535u)) wrappedBest=i;
+    }
+    require(fullBest==6 && wrappedBest==2,"full and wrapped fixture must choose different minima");
+    checkSub(backends,interior,other,48,64,32,8);
     cv::Mat a(40,160,CV_8UC1), b(40,160,CV_8UC1); fill(a,b,0);
     for(const auto& k:backends) {
         unsigned out[16]{}; unsigned short scratch[16]{};
