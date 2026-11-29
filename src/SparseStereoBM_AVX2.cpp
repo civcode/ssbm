@@ -652,7 +652,7 @@ namespace mycv
 #endif
 
 				// 16-pixel blocks (two 8-pixel SSE iterations each).
-				// As in the SSE kernel, the 4th-row term uses srow2 again.
+				// The fourth-row term uses the actual next row (srow3).
 				for( ; x + 15 <= size.width-9; x += 16 )
 				{
 					// c holds srow*[x-1..x+14], d holds srow*[x+1..x+16] (16
@@ -663,18 +663,21 @@ namespace mycv
 					__m256i c0 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow0 + x - 1)));
 					__m256i c1 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow1 + x - 1)));
 					__m256i c2 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow2 + x - 1)));
+					__m256i c3 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow3 + x - 1)));
 					__m256i d0 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow0 + x + 1)));
 					__m256i d1 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow1 + x + 1)));
 					__m256i d2 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow2 + x + 1)));
+					__m256i d3 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(srow3 + x + 1)));
 
 					// per-16-bit-lane differences
 					d0 = _mm256_sub_epi16(d0, c0);
 					d1 = _mm256_sub_epi16(d1, c1);
 					d2 = _mm256_sub_epi16(d2, c2);
+					d3 = _mm256_sub_epi16(d3, c3);
 
-					// v0 = d0 + 2*d1 + d2, v1 = d1 + 3*d2 (SSE kernel: d3 == d2)
+					// v0 = d0 + 2*d1 + d2, v1 = d1 + 2*d2 + d3
 					__m256i v0 = _mm256_add_epi16(d0, _mm256_add_epi16(d2, _mm256_add_epi16(d1, d1)));
-					__m256i v1 = _mm256_add_epi16(d1, _mm256_add_epi16(d2, _mm256_add_epi16(d2, d2)));
+					__m256i v1 = _mm256_add_epi16(d1, _mm256_add_epi16(d3, _mm256_add_epi16(d2, d2)));
 
 #if SSBM_SOBEL_AVX2_PACK
 					detail::sobelPackAvx2(v0,v1,_mm256_set1_epi16(static_cast<short>(ftzero)),_mm256_set1_epi8(CV_CAST_8U(ftzero*2)),dptr0+x,dptr1+x);
@@ -705,11 +708,11 @@ namespace mycv
 						__m128i c0 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow0 + x - 1)), z);
 						__m128i c1 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow1 + x - 1)), z);
 						__m128i c2 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x - 1)), z);
-						__m128i c3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x - 1)), z);
+						__m128i c3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow3 + x - 1)), z);
 						__m128i d0 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow0 + x + 1)), z);
 						__m128i d1 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow1 + x + 1)), z);
 						__m128i d2 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x + 1)), z);
-						__m128i d3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x + 1)), z);
+						__m128i d3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow3 + x + 1)), z);
 
 						d0 = _mm_sub_epi16(d0,c0);
 						d1 = _mm_sub_epi16(d1,c1);

@@ -106,9 +106,9 @@ static void checkSub(const std::vector<Backend>& backends,const cv::Mat& a,const
         require(actual==expect,std::string(k.name)+" subpixel disparity");
     }
 }
-// Independent oracle for the existing mixed SIMD/scalar Sobel semantics.
-// In complete 8-pixel groups, row y+1 deliberately reuses gradient d2.
-// Scalar tail and scalar backend use the actual fourth row. Odd last row
+// Independent oracle for corrected Sobel gradients. All paths use the
+// actual fourth row; the historical SIMD byte cap for large ftzero is retained.
+// Odd last row
 // and outer columns are the legacy neutral value.
 static void checkSobel(const std::vector<Backend>& backends,const cv::Mat& src,int ftzero)
 {
@@ -125,7 +125,7 @@ static void checkSobel(const std::vector<Backend>& backends,const cv::Mat& src,i
                     auto grad=[&](int row){const auto* p=src.ptr<uchar>(row);return int(p[x+1])-int(p[x-1]);};
                     const int d0=grad(pair>0?pair-1:pair+1), d1=grad(pair), d2=grad(pair+1);
                     const bool vector=simd && ((x-1)/8)*8+1<=src.cols-9;
-                    const int d3=vector?d2:grad(pair<src.rows-2?pair+2:pair);
+                    const int d3=grad(pair<src.rows-2?pair+2:pair);
                     const int v=y%2?d1+2*d2+d3:d0+2*d1+d2;
                     expected=vector?std::min(std::clamp(v+ftzero,0,255),int(static_cast<unsigned char>(2*ftzero))):
                         static_cast<unsigned char>(std::clamp(v+ftzero,0,2*ftzero));

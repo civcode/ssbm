@@ -591,8 +591,7 @@ namespace mycv
 	// the analogous [1,3,5,7] / [5,7] gathers fill row y+1.
 	//
 	// The 8-pixel 128-bit remainder and the scalar tail are kept identical
-	// to the SSE version. As in the SSE kernel, the 4th-row term uses
-	// srow2 again (deliberate behavior preservation).
+	// to the SSE version. All vector paths use the actual fourth row.
 	//
 	void SparseStereoBM::prefilterXSobel_AVX512(const cv::Mat& src, cv::Mat& dst, int ftzero)
 	{
@@ -633,24 +632,27 @@ namespace mycv
 				// 32-pixel blocks. Each 16-byte load is contiguous in memory,
 				// so one _mm512_cvtepu8_epi16 yields the same 32 16-bit lanes
 				// as the former 2x widen16() dance of the AVX2 kernel.
-				// As in the SSE kernel, the 4th-row term uses srow2 again.
+				// The fourth-row term uses the actual next row (srow3).
 				for( ; x + 31 <= size.width-9; x += 32 )
 				{
 						__m512i c0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(srow0 + x - 1)));
 						__m512i c1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(srow1 + x - 1)));
 						__m512i c2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(srow2 + x - 1)));
+						__m512i c3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(srow3 + x - 1)));
 						__m512i d0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(srow0 + x + 1)));
 						__m512i d1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(srow1 + x + 1)));
 						__m512i d2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(srow2 + x + 1)));
+						__m512i d3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(srow3 + x + 1)));
 
 						// per-16-bit-lane differences
 						d0 = _mm512_sub_epi16(d0, c0);
 						d1 = _mm512_sub_epi16(d1, c1);
 						d2 = _mm512_sub_epi16(d2, c2);
+						d3 = _mm512_sub_epi16(d3, c3);
 
-						// v0 = d0 + 2*d1 + d2, v1 = d1 + 3*d2 (SSE kernel: d3 == d2)
+						// v0 = d0 + 2*d1 + d2, v1 = d1 + 2*d2 + d3
 						__m512i v0 = _mm512_add_epi16(d0, _mm512_add_epi16(d2, _mm512_add_epi16(d1, d1)));
-						__m512i v1 = _mm512_add_epi16(d1, _mm512_add_epi16(d2, _mm512_add_epi16(d2, d2)));
+						__m512i v1 = _mm512_add_epi16(d1, _mm512_add_epi16(d3, _mm512_add_epi16(d2, d2)));
 
 #if SSBM_SOBEL_AVX512_NARROW
 					_mm256_storeu_si256(reinterpret_cast<__m256i*>(dptr0+x),detail::sobelNarrowAvx512(v0,ftz,ftz2));
@@ -684,11 +686,11 @@ namespace mycv
 						__m128i c0 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow0 + x - 1)), z);
 						__m128i c1 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow1 + x - 1)), z);
 						__m128i c2 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x - 1)), z);
-						__m128i c3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x - 1)), z);
+						__m128i c3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow3 + x - 1)), z);
 						__m128i d0 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow0 + x + 1)), z);
 						__m128i d1 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow1 + x + 1)), z);
 						__m128i d2 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x + 1)), z);
-						__m128i d3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow2 + x + 1)), z);
+						__m128i d3 = _mm_unpacklo_epi8(_mm_loadl_epi64((__m128i*)(srow3 + x + 1)), z);
 
 						d0 = _mm_sub_epi16(d0,c0);
 						d1 = _mm_sub_epi16(d1,c1);
