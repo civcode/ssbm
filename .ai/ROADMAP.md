@@ -65,7 +65,7 @@ Address safety independently: AVX-512 XCR0 mask 0xE6 and required CPUID bits; ba
 - Small representative subset per milestone: exact 16/32/48 tails, full tiles and border points for targeted work. Full matrix (windows 7/9/15/17/21/25/31/33, disparities 16..256 by 16, subpixel 8/16/24/32, TBB thread counts and layouts) only at release candidate or explicit permission.
 - At least three fresh alternating runs per variant on identical input, same compiler/flags, affinity, thread count and backend. Median plus min/max or explicit spread; differences within spread are no measurable difference. Report effective configuration, actual ISA, checksum/valid count and correctness.
 - Prefer measured improvement with bounded complexity. No numerical speedup guarantee before baseline. Historical 9950X results only as orientation.
-- Short tables in numbered reports; private/bulky logs and profiles remain in local archive. Report unmeasured cases. No GitHub Actions execution.
+- Short tables in numbered reports; private/bulky logs and profiles remain in the git-ignored `out/handoff-NNNN/` local archive inside the checkout, never committed. Report unmeasured cases. No GitHub Actions execution.
 
 ## Collaborative execution
 

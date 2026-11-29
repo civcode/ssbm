@@ -10,3 +10,6 @@ out.txt
 ssbm_visualization.png
 ssbm_sobel.png
 synth_out.png
+
+# Local agent benchmark results, logs and artifacts (never commit)
+/out/

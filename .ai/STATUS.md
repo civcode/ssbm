@@ -1,13 +1,12 @@
 # Status
-Turn holder: Coding Agent — open handoff 0002 (Tier 2)
+Turn holder: Chat AI (handoff 0002 closed; no open handoff)
 Working branch: master
-Milestone: B — AVX-512 SAD tails and horizontal accumulation; candidates implemented, local validation/selection pending.
-Known-good hardware source: 99502e24bbbdf77da6e5eb5960b2331481ed25fa (report 0001; 33/33 Release, 7/7 targeted ASan/UBSan).
-Handoff 0001 closed; report .ai/reports/report-0001.md at c3fb77d17f9f50e508339e145b8610e220a3bc03.
+Milestone: B completed; C — subpixel kernels and Sobel packing in preparation.
+Known-good hardware source: 2bea78d72ff75e1251de5ce638440ec66b44e045 (report 0002; 66/66 Release, 14/14 targeted ASan/UBSan; FULL selected).
+Reports: .ai/reports/report-0001.md and .ai/reports/report-0002.md.
 Workstation: Ryzen 9 9950X, Ubuntu 24.04, GCC 13.3, OpenCV 4.6, TBB 2021.11; checkout ~/workspace/ssbm.
-Archive: not established in 0001; identify durable local path in 0002.
+Archive: user approved in-checkout, git-ignored out/handoff-NNNN/ per handoff. Copy still-available prior logs from /tmp during the next agent turn; recovery not yet verified.
 Stage: integration; default hardware test budget 30 minutes/agent turn.
 Roadmap: .ai/ROADMAP.md; standing rules .ai/PROJECT.md; protocol .ai/WORKFLOW.md.
-Chat AI candidate commit: 64584b3e21808fc1ac445ac17b6e8abc7c3e5bee; standalone intrinsic tests 384 cases passed optimized and ASan/UBSan; complete integration unverified here.
 Open decisions: intentional algorithmic changes separately in milestone D; portable baseline wrappers for high-level direct ISA calls remain deferred.
-Next: agent validates LEGACY/TAILS/FULL and selects measured default, pushes report-0002; Chat AI resumes after completion relay.
+Next: Chat AI prepares milestone C and opens handoff 0003 after implementation and available checks.
