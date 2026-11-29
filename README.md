@@ -168,7 +168,7 @@ For comparisons across ranges, append a common placement range to `simd_baseline
 
 ### Matcher pipeline tuning
 
-`SSBM_MATCHER_SCRATCH` (OFF pending measurement) uses task-local stack SAD storage through 256 disparities and a heap fallback above 256, removes the unused legacy SAD scratch allocation and redundant matcher clears (scalar SAD still initializes itself), and places the 56-word subpixel scratch on the stack. `SSBM_REVERSE_MINIMUM` (OFF pending measurement) replaces reverse two-minimum tracking with an equivalent strict minimum reduction: the last candidate wins exactly when its cost is strictly smaller than all earlier candidates. Flat and singleton curves remain invalid; tied earlier minima still reject the match.
+`SSBM_MATCHER_SCRATCH` (default OFF) uses task-local stack SAD storage through 256 disparities and a heap fallback above 256, removes the unused legacy SAD scratch allocation and redundant matcher clears (scalar SAD still initializes itself), and places the 56-word subpixel scratch on the stack. `SSBM_REVERSE_MINIMUM` (default ON; see `.ai/reports/report-0008.md`) replaces reverse two-minimum tracking with an equivalent strict minimum reduction: the last candidate wins exactly when its cost is strictly smaller than all earlier candidates. Flat and singleton curves remain invalid; tied earlier minima still reject the match.
 
 The high-level AVX2/AVX512 direct matcher wrappers now execute capability checks in the baseline translation unit before dispatching to ISA-specific kernels, sharing the same range loop. Low-level direct ISA kernels retain their capability preconditions. No public signatures or class layouts change.
 

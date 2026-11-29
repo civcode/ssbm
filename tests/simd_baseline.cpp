@@ -79,6 +79,12 @@ static void checkSad(const std::vector<Backend>& backends, const cv::Mat& a, con
         require(actual.front()==guard && actual.back()==guard, std::string(k.name)+" output guard");
         for (int d=0; d<range; ++d)
             require(actual[d+1]==expect[d],std::string(k.name)+" SAD ws="+std::to_string(ws)+" range="+std::to_string(range)+" d="+std::to_string(d)+" got="+std::to_string(actual[d+1])+" expected="+std::to_string(expect[d]));
+        // Match the stack-first matcher contract: no caller clearing and no SAD16 buffer.
+        std::fill(actual.begin(),actual.end(),guard);
+        k.sad(a,b,y,start,start+range-1,center,ws,actual.data()+1,nullptr);
+        require(actual.front()==guard && actual.back()==guard, std::string(k.name)+" null-scratch output guard");
+        for (int d=0; d<range; ++d)
+            require(actual[d+1]==expect[d],std::string(k.name)+" null-scratch SAD overwrite");
     }
 }
 static std::array<unsigned,7> subOracle(const cv::Mat& a,const cv::Mat& b,int y,int x,int w,int disp)
