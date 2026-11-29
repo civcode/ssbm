@@ -1,14 +1,14 @@
 # Status
-Turn holder: Coding Agent — open handoff 0008 (Tier 2)
+Turn holder: Coding Agent — open handoff 0009 (Tier 2)
 Working branch: master
-Milestone: E complete for representative integration workloads; F1 matcher scratch, reverse reduction and high-level ISA wrappers prepared.
-Known-good hardware source: 82d3694b2ec3ec3e6826209eeca9812499454007 (report 0007: 99/99 Release, 72/72 oracle comparisons, 21/21 targeted sanitizers).
-Handoffs 0001–0007 closed; reports under .ai/reports/.
-Measured defaults: FULL SAD, AVX512 sliding/wide ON, AVX2 exact ON, eight-only OFF, fixed512 OFF, bounded SAD both OFF; REGISTER/PAIR, Sobel PACK/NARROW.
-Candidate 17abe0c936d00ddf12351bd1746e2899d29fa0ce: scratch and reverse options OFF pending measurement; exact standalone helper hashes verified, 109093 cases passed optimized/sanitized. Full integration unverified locally.
+Milestone: F1 complete; F2 software-timer diagnostics and optimization exit assessment prepared.
+Known-good hardware source: d5131d93b1ceb300c88de8eb9f9dcf1a30fba40e (report 0008: selected and alternate Release/oracle/sanitizer checks passed).
+Handoffs 0001–0008 closed; reports under .ai/reports/.
+Measured defaults: FULL SAD, AVX512 sliding/wide ON, AVX2 exact ON; eight-only, fixed512, bounded SAD and scratch OFF; reverse minimum ON; REGISTER/PAIR, Sobel PACK/NARROW.
+Candidate 25635eb8611a6f41b5e8517e08208cbdc45f4abb: diagnostic-only SSBM_MATCHER_PROFILE OFF; timer helper tested locally optimized/sanitized, integration unverified. perf denied; no privileged changes.
 Workstation: Ryzen 9 9950X, GCC 13.3, OpenCV 4.6, TBB 2021.11; ~/workspace/ssbm.
-Archive: git-ignored out/handoff-NNNN/; current out/handoff-0008/.
+Archive: git-ignored out/handoff-NNNN/; current out/handoff-0009/.
 Stage: integration; 30 minutes hardware tests per agent turn.
 Roadmap: .ai/ROADMAP.md; rules .ai/PROJECT.md; protocol .ai/WORKFLOW.md.
-Remaining: F1 validation, controlled TBB timing and profile; forward minima/locality only if evidence warrants; full-library logical ROI guard coverage and unsupported-machine execution remain limited.
-Next: agent validates F1, selects measured options, pushes report-0008; Chat AI resumes after relay.
+Remaining: approximate stage attribution, decision on further optimization vs release-candidate validation; full-library ROI, physically unsupported CPU and race sanitizer coverage limited.
+Next: agent validates normal/diagnostic builds and measures stage timing/overhead, pushes report-0009; Chat AI resumes after relay. Human User decides whether to advance stage.

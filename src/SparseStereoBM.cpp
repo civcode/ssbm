@@ -291,11 +291,11 @@ namespace mycv
 #if !SSBM_MATCHER_SCRATCH
 					if (drange>0) std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
 #endif
-						{
+					{
 #if SSBM_MATCHER_PROFILE
 						detail::StageTimer timer(profile,detail::ProfileStage::ReverseSad);
 #endif
-					(*sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16);
+						(*sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16);
 					}
 
 					{
