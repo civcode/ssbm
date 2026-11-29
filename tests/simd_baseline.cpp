@@ -3,6 +3,7 @@
 // each invocation times one backend; alternate fresh processes externally.
 #include "SparseStereoBM.h"
 #include "../src/MatchingRules.h"
+#include "MatchingOracle.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -166,11 +167,56 @@ static void checkMinima()
     require(!needsConsistency(0,1,2,15),"unique zero cost");
     require(!needsConsistency(10,10,-1,15),"no competing minimum");
 }
+static void checkMatcher()
+{
+    // Exact configured counts: the true shift lies in the formerly
+    // discarded final 8 candidates, or at the last valid left-border center.
+    cv::Mat l(96,320,CV_8UC1),r(96,320,CV_8UC1);
+    fill(l,r,0);
+    for(const auto& spec:std::vector<std::array<int,3>>{{120,119,200},{8,7,50},{120,5,12}}) {
+        int count=spec[0],shift=spec[1],x=spec[2];
+        r.setTo(cv::Scalar(123));
+        l(cv::Rect(shift,0,l.cols-shift,l.rows)).copyTo(r(cv::Rect(0,0,l.cols-shift,l.rows)));
+        const std::vector<cv::KeyPoint> pts{{float(x),48.f,1.f},{7.f,48.f,1.f},{0.f,48.f,1.f}};
+        SparseStereoBM bm(15,count,false);
+        std::vector<float> actual;
+        bm(l,r,pts,actual,0);
+        const auto expected=ssbm_oracle::match(l,r,pts,15,count,false);
+        require(expected[0]==-float(shift),"exact-range test fixture");
+        require(actual==expected,"exact-range matcher");
+        require(actual[1]==FLT_MAX && actual[2]==FLT_MAX,"no discriminatory minimum at boundary");
+        if(mycv::cpuHasAVX2()) { bm.sampleCorrelationSAD_AVX2(l,r,pts,actual,15,false); require(actual==expected,"AVX2 direct matcher"); }
+        if(mycv::cpuHasAVX512()) { bm.sampleCorrelationSAD_AVX512(l,r,pts,actual,15,false); require(actual==expected,"AVX512 direct matcher"); }
+    }
+    l.setTo(cv::Scalar(42)); r.setTo(cv::Scalar(42));
+    SparseStereoBM flat(15,120,true);
+    std::vector<float> actual;
+    const std::vector<cv::KeyPoint> pts{{180.f,48.f,1.f}};
+    flat(l,r,pts,actual,0);
+    require(actual.size()==1 && actual[0]==FLT_MAX,"flat curve must be rejected");
+    fill(l,r,0);
+    std::vector<cv::KeyPoint> grid;
+    for(int y:{7,16,32,48,80,88}) for(int x:{7,8,16,31,80,119,127,128,200,312})
+        grid.emplace_back(float(x),float(y),1.f);
+    for(bool pre:{false,true}) for(bool sub:{false,true}) {
+        const auto a=pre?ssbm_oracle::prefilter(l):l;
+        const auto b=pre?ssbm_oracle::prefilter(r):r;
+        const auto expected=ssbm_oracle::match(a,b,grid,15,120,sub);
+        SparseStereoBM bm(15,120,sub);
+        bm(l,r,grid,actual,pre);
+        require(actual==expected,"independent end-to-end matcher oracle");
+        bm.sampleCorrelationSAD(a,b,grid,actual,15,sub);
+        require(actual==expected,"sequential matcher oracle");
+        if(mycv::cpuHasAVX2()) {bm.sampleCorrelationSAD_AVX2(a,b,grid,actual,15,sub);require(actual==expected,"direct AVX2 oracle");}
+        if(mycv::cpuHasAVX512()) {bm.sampleCorrelationSAD_AVX512(a,b,grid,actual,15,sub);require(actual==expected,"direct AVX512 oracle");}
+    }
+}
 static void regression(const std::vector<Backend>& backends)
 {
     for(const auto& k:backends) std::printf("testing backend=%s\n",k.name);
     printVariants();
     checkMinima();
+    checkMatcher();
 #ifdef SSBM_AVX512_SAD_VARIANT
     std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
 #endif
@@ -268,14 +314,17 @@ static void regression(const std::vector<Backend>& backends)
 
 static int bench(const std::vector<Backend>& backends,int argc,char** argv)
 {
-    if(argc!=7) throw std::runtime_error("usage: simd_baseline --bench sad|subpixel|sobel|matcher|matcher-sub scalar|sse2|avx2|avx512 window range passes");
+    if(argc!=7) throw std::runtime_error("usage: simd_baseline --bench sad|subpixel|sobel|matcher|matcher-sub|matcher-pre|matcher-sub-pre scalar|sse2|avx2|avx512 window range passes");
     std::string mode=argv[2], name=argv[3];
     int ws=std::stoi(argv[4]), range=std::stoi(argv[5]), passes=std::stoi(argv[6]);
     require(range>=1 && range<=256 && passes>0 && passes<=10000,"invalid range/passes");
     auto it=std::find_if(backends.begin(),backends.end(),[&](const Backend& k){return name==k.name;});
     if(it==backends.end()) { std::fprintf(stderr,"SKIP: requested backend %s unavailable\n",name.c_str()); return 77; }
     const Backend k=*it;
-    require(mode=="sad" || mode=="subpixel" || mode=="sobel" || mode=="matcher" || mode=="matcher-sub","invalid mode");
+    const bool matcher=mode=="matcher" || mode=="matcher-sub" || mode=="matcher-pre" || mode=="matcher-sub-pre";
+    const bool subMode=mode=="matcher-sub" || mode=="matcher-sub-pre";
+    const bool preMode=mode=="matcher-pre" || mode=="matcher-sub-pre";
+    require(mode=="sad" || mode=="subpixel" || mode=="sobel" || matcher,"invalid mode");
     if(mode=="subpixel") require(ws>=8 && ws<=32 && ws%8==0,"invalid subpixel window");
     else if(mode!="sobel") require(ws>0 && ws<=257 && ws%2==1,"invalid SAD window");
     constexpr int W=640,H=480,N=1000;
@@ -294,9 +343,8 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     std::vector<unsigned short> scratch(range);
     std::array<unsigned short,56> sub{};
     std::vector<float> disps;
-    const bool matcher=mode=="matcher" || mode=="matcher-sub";
     require(!matcher || range%8==0,"matcher range must be a multiple of 8");
-    SparseStereoBM bm(mode=="sad"||matcher?ws:15,(range+7)&~7,mode=="matcher-sub");
+    SparseStereoBM bm(mode=="sad"||matcher?ws:15,(range+7)&~7,subMode);
     if(matcher) {
         require(name!="scalar","matcher does not expose a forced scalar backend");
         // The selection is process-local and never enables unsupported ISA state.
@@ -339,7 +387,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
         } else if(mode=="sobel") {
             k.pref(a,filtered,31);
         } else {
-            bm(a,b,pts,disps,0);
+            bm(a,b,pts,disps,preMode);
             for(float d:disps) if(d<FLT_MAX) checksum+=1+static_cast<unsigned>(std::abs(d)*4);
         }
     };
@@ -355,6 +403,15 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
         }
     }
     unsigned valid=0; for(float d:disps) if(d<FLT_MAX) ++valid;
+    if(matcher) {
+        ssbm_oracle::Counts counts;
+        const auto l=preMode?ssbm_oracle::prefilter(a):a;
+        const auto r=preMode?ssbm_oracle::prefilter(b):b;
+        const auto expected=ssbm_oracle::match(l,r,pts,ws,range,subMode,&counts);
+        require(disps==expected,"benchmark matcher independent oracle");
+        std::printf("oracle_searched=%u oracle_no_minimum=%u oracle_reverse=%u oracle_reverse_rejected=%u\n",
+                    counts.searched,counts.noMinimum,counts.reverse,counts.rejectedReverse);
+    }
     std::printf("ms_per_pass=%.6f checksum=%llu valid=%u\n",ms,static_cast<unsigned long long>(checksum),valid);
     return 0;
 }

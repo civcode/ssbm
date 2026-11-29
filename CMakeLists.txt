@@ -174,9 +174,10 @@ if(BUILD_TESTING)
     add_executable(test_flush_repro tests/test_flush_repro.cpp)
     target_link_libraries(test_flush_repro PRIVATE SparseStereoBM)
 
-    # Independent scalar oracle used to (re)generate the expected outputs for
-    # test_sad31; NOT part of ctest. See the header of sad31_oracle.cpp.
+    # Independent scalar oracle for expected stereo and SAD-window outputs.
+    # Generate candidates from the oracle, never from the production binary.
     add_executable(sad31_oracle tests/sad31_oracle.cpp)
+    target_include_directories(sad31_oracle PRIVATE ${OpenCV_INCLUDE_DIRS})
     target_link_libraries(sad31_oracle PRIVATE ${OpenCV_LIBS})
 
     # Benchmarks (not part of ctest): bench_kernels A/Bs the SSE and AVX2

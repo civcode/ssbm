@@ -27,6 +27,16 @@ and 3D reprojection. This is the memory-improved version of the algorithm:
   versions, and the SSE path is used on CPUs without AVX2 (and when the
   library is built without `-mavx2`), so outputs never change.
 
+## Approved matcher semantics (milestone D)
+
+- Integer disparity candidates are exactly 0 through `nDisparities-1`, clipped by the image footprint; the constructor still accepts positive multiples of 8. SIMD uses complete 16-wide tiles and a safe exact 1..15 candidate remainder. Fractional refinement retains the existing quarter-pixel offsets around the integer winner.
+- A maximal equal-cost plateau is one local minimum if each existing neighbor has a strictly larger cost. Completely flat curves (including a singleton) are invalid. The two cheapest distinct minima are selected by (cost,index); lower index wins ties. The existing reverse check must return the original feature index.
+- A second distinct minimum within a strict 15% relative cost difference triggers the reverse consistency check. Equal zero-cost minima also trigger it; a unique zero-cost minimum does not. `UNIQUENESS_RATIO` is a percentage, not a multiplier.
+- Subpixel minimum selection uses full 32-bit costs (max 32*32*255=261120). The public 56-word scratch remains ABI-compatible: seven low-16-bit costs at offsets 8*i, zero elsewhere, not a full-precision cost API. LEGACY subpixel options are now legacy only for widths <=16; larger widths always use corrected register reductions. Use the pre-D revision for exact historical behavior.
+- Sobel uses the actual fourth row for both scalar and SIMD paths; normal ftzero=31 yields 0..62. Historical byte-cap behavior for nonstandard ftzero>127 is unchanged. Both sequential and TBB match the filtered images when prefiltering is requested.
+
+These are intentional result changes, not bit-exact performance-only changes. The independent reference in tests/MatchingOracle.h and tests/sad31_oracle.cpp defines expected outputs. The previous golden files remain until workstation validation independently agrees; never derive new goldens from the library under test.
+
 ## Layout
 
 ```

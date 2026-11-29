@@ -38,7 +38,7 @@ Address safety independently: AVX-512 XCR0 mask 0xE6 and required CPUID bits; ba
 
 ## D — intentional correctness and pipeline semantics
 
-**Chat AI:** prepare isolated changes/tests for true 32-bit subpixel SAD, Sobel fourth-row error (srow2 instead of srow3 in SIMD), sequential prefilter computed then ignored, and local minima selection (initial invalid minimum, flat/plateau handling, second-minimum replacement). Clarify uniqueness threshold 15 vs 0.15 with user before changing. Check nDisparities multiples of 8 vs effective multiples of 16 and ties. Each behavior change explains affected golden outputs; do not regenerate expected data to hide regressions.
+**Chat AI:** prepare isolated changes/tests for true 32-bit subpixel SAD, Sobel fourth-row error (srow2 instead of srow3 in SIMD), sequential prefilter computed then ignored, and local minima selection (initial invalid minimum, flat/plateau handling, second-minimum replacement). User approved all six behavior changes: strict 15% relative threshold (including equal-zero tie), full precision subpixel selection, true fourth row, sequential prefilter, deterministic two-minimum plateau policy with flat rejection, exact configured disparity count. Check nDisparities multiples of 8 vs effective multiples of 16 and ties. Each behavior change explains affected golden outputs; do not regenerate expected data to hide regressions.
 
 **Local agent (Tier 2):** verify authorized fixes independently, measure reverse-check frequency and pipeline effects separately, compare sequential/TBB where contracts agree.
 
@@ -75,4 +75,4 @@ Chat AI implements coherent batches, checks what it can, commits and pushes. Loc
 
 - Integration stage and default 30-minute hardware test budget per agent turn approved by Human User (limit, not effort estimate).
 - Confirm actual workstation CPU in first local turn and use the existing checkout; record paths without committing sensitive details.
-- Preserve legacy behavior in optimization-only milestones; authorize semantic changes individually in D. Safety/bounds fixes independent.
+- Preserve legacy behavior in optimization-only milestones; all six milestone D semantic changes approved by Human User. Safety/bounds fixes independent.
