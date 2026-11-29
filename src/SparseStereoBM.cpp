@@ -2,6 +2,8 @@
 #include "KernelBounds.h"
 #include "MatchingRules.h"
 #include "MatcherCore.h"
+#include "MatcherScratch.h"
+#include "ReverseCheck.h"
 #include <opencv2/opencv.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -227,9 +229,17 @@ namespace mycv
 		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
 		const int buf_size = (dmax > 0) ? dmax : 1;
 
+#if SSBM_MATCHER_SCRATCH
+		detail::MatcherScratch sad32(buf_size);
+		// All SAD kernels ignore the obsolete 16-bit scratch argument.
+		unsigned short* sad16=nullptr;
+		std::array<unsigned short,7*8> subpixel_scratch{};
+#else
 		std::vector<unsigned int> sad32(buf_size);
 		std::vector<unsigned short> sad16_scratch(buf_size);
+		unsigned short* sad16=sad16_scratch.data();
 		std::vector<unsigned short> subpixel_scratch(7 * 8);
+#endif
 
 		for (size_t idx = begin; idx < end; idx++)
 		{
@@ -246,11 +256,13 @@ namespace mycv
 			const int i_start = i_feat - drange + 1;
 			const int i_end = i_feat;
 
-			std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
+#if !SSBM_MATCHER_SCRATCH
+			if (drange>0) std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
+#endif
 
 			if (drange > 0)
 			{
-				(*sad_kernel)(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
+				(*sad_kernel)(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16);
 
 				int sad_min0, sad_min1, back_idx0, idx1;
 				SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
@@ -262,11 +274,20 @@ namespace mycv
 				if (mycv::detail::needsConsistency(sad_min0,sad_min1,idx1,UNIQUENESS_RATIO))
 				{
 					const int i_feat_rev = i_start + back_idx0;
-					std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
-					(*sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
+#if !SSBM_MATCHER_SCRATCH
+					if (drange>0) std::memset(sad32.data(), 0, static_cast<size_t>(drange) * sizeof(unsigned int));
+#endif
+					(*sad_kernel)(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16);
 
+#if SSBM_REVERSE_MINIMUM
+					is_consistency_check_passed=detail::reverseLastWins(sad32.data(),drange);
+					// Preserve the shared matcher's previous sad_min argument
+					// on success, even though all refiners currently ignore it.
+					if (is_consistency_check_passed) sad_min0=static_cast<int>(sad32.data()[drange-1]);
+#else
 					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &back_idx0, &idx1);
 					is_consistency_check_passed = (back_idx0 == (drange - 1));
+#endif
 				}
 
 				if (is_consistency_check_passed)
@@ -289,6 +310,34 @@ namespace mycv
 		disparity.resize(kpts.size());
 		detail::matchRange(img_l,img_r,kpts,disparity,SADWindowSize,subpixel_resolution,_nDisparities,
 			0,kpts.size(),detail::selectMatcherKernels(false,SADWindowSize));
+	}
+
+	// Baseline-compiled high-level entry: never enter ISA-targeted code
+	// until CPU and OS capability (and process override) has been checked.
+	void SparseStereoBM::sampleCorrelationSAD_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
+	{
+		if (!cpuHasAVX2()) {
+			sampleCorrelationSAD(img_l,img_r,kpts,disparity,SADWindowSize,subpixel_resolution);
+			return;
+		}
+		disparity.clear();
+		disparity.resize(kpts.size());
+		detail::matchRange(img_l,img_r,kpts,disparity,SADWindowSize,subpixel_resolution,_nDisparities,
+			0,kpts.size(),{&SparseStereoBM::computeSADvector_AVX2,&SparseStereoBM::computeSubpixelDisparity_AVX2});
+	}
+
+	// Baseline-compiled high-level entry: never enter ISA-targeted code
+	// until CPU and OS capability (and process override) has been checked.
+	void SparseStereoBM::sampleCorrelationSAD_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
+	{
+		if (!cpuHasAVX512()) {
+			sampleCorrelationSAD(img_l,img_r,kpts,disparity,SADWindowSize,subpixel_resolution);
+			return;
+		}
+		disparity.clear();
+		disparity.resize(kpts.size());
+		detail::matchRange(img_l,img_r,kpts,disparity,SADWindowSize,subpixel_resolution,_nDisparities,
+			0,kpts.size(),{&SparseStereoBM::computeSADvector_AVX512,&SparseStereoBM::computeSubpixelDisparity_AVX512});
 	}
 
 	/* public functions */

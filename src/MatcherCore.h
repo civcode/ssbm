@@ -1,5 +1,11 @@
 #pragma once
 #include "SparseStereoBM.h"
+#ifndef SSBM_MATCHER_SCRATCH
+#define SSBM_MATCHER_SCRATCH 0
+#endif
+#ifndef SSBM_REVERSE_MINIMUM
+#define SSBM_REVERSE_MINIMUM 0
+#endif
 
 #ifndef SSBM_FILTERED_SAD_AVX2
 #define SSBM_FILTERED_SAD_AVX2 0

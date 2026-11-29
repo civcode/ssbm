@@ -54,7 +54,7 @@ Address safety independently: AVX-512 XCR0 mask 0xE6 and required CPUID bits; ba
 
 ## F — pipeline overhead and final integration
 
-**Chat AI:** remove redundant SAD clearing for overwrite-only backends (retain scalar initialization); eliminate obsolete internal scratch allocations without breaking public API; hoist backend selection; share duplicated matcher logic where safe; reduce per-TBB-range allocations; investigate SIMD minima masks and spatial keypoint ordering only if profiling justifies them. Preserve output ordering and threading correctness. Dispatch per operation/range only with evidence.
+**Chat AI:** F1 implements task-private stack-first scratch and strict reverse-last reduction as separate controls, moves high-level direct ISA wrappers into baseline dispatch, and measures sequential/TBB with explicit concurrency caps. Profile before further forward-minima or locality redesign. Remove redundant SAD clearing for overwrite-only backends (retain scalar initialization); eliminate obsolete internal scratch allocations without breaking public API; hoist backend selection; share duplicated matcher logic where safe; reduce per-TBB-range allocations; investigate SIMD minima masks and spatial keypoint ordering only if profiling justifies them. Preserve output ordering and threading correctness. Dispatch per operation/range only with evidence.
 
 **Local agent (Tier 2):** representative sequential/TBB builds, raw/prefiltered and subpixel on/off; profile relative time/reverse-check count; compare baseline vs selected optimizations. At release candidate or with user authorization expand to full window/disparity/thread/ISA matrix and real replayable data; no long sweep by default.
 

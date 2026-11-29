@@ -43,6 +43,8 @@ option(SSBM_SAD_EXACT_AVX2 "Use all-count sliding SAD AVX2 partials" ON)
 option(SSBM_SAD_FIXED512 "Specialize AVX512 SAD windows 15,17,21,31" OFF)
 option(SSBM_FILTERED_SAD_AVX2 "Use bounded single-chunk AVX2 SAD on internal Sobel images" OFF)
 option(SSBM_FILTERED_SAD_AVX512 "Use bounded single-chunk AVX512 SAD on internal Sobel images" OFF)
+option(SSBM_MATCHER_SCRATCH "Use private stack-first scratch and remove redundant SAD clears" OFF)
+option(SSBM_REVERSE_MINIMUM "Use equivalent strict final-candidate reverse reduction" OFF)
 option(SSBM_SUBPIXEL_SSE2_REGISTER "Use seven deferred-reduction SSE2 subpixel accumulators" ON)
 option(SSBM_SUBPIXEL_AVX2_REGISTER "Use seven deferred-reduction AVX2 subpixel accumulators" ON)
 set(SSBM_SUBPIXEL_AVX512_VARIANT "PAIR" CACHE STRING "AVX512 subpixel: LEGACY, REGISTER or PAIR")
@@ -89,6 +91,8 @@ target_compile_definitions(SparseStereoBM PUBLIC
     SSBM_SAD_FIXED512=$<BOOL:${SSBM_SAD_FIXED512}>
     SSBM_FILTERED_SAD_AVX2=$<BOOL:${SSBM_FILTERED_SAD_AVX2}>
     SSBM_FILTERED_SAD_AVX512=$<BOOL:${SSBM_FILTERED_SAD_AVX512}>
+    SSBM_MATCHER_SCRATCH=$<BOOL:${SSBM_MATCHER_SCRATCH}>
+    SSBM_REVERSE_MINIMUM=$<BOOL:${SSBM_REVERSE_MINIMUM}>
     SSBM_SUBPIXEL_SSE2_REGISTER=$<BOOL:${SSBM_SUBPIXEL_SSE2_REGISTER}>
     SSBM_SUBPIXEL_AVX2_REGISTER=$<BOOL:${SSBM_SUBPIXEL_AVX2_REGISTER}>
     SSBM_SUBPIXEL_AVX512_ID=${SSBM_SUBPIXEL_AVX512_ID}

@@ -820,108 +820,6 @@ namespace mycv
 	//
 	// AVX-512 variant of sampleCorrelationSAD().
 	//
-	// Same per-keypoint flow as sampleCorrelationSAD_SSE() (drange
-	// derivation, SAD vector, local minima, left-right consistency check,
-	// optional subpixel refinement) with the AVX-512 kernels substituted
-	// for the SSE/AVX2 ones. This is a PUBLIC entry point: unlike the
-	// internal dispatch in SparseStereoBM.cpp, a direct caller is never
-	// guarded by the library, so the entry itself checks cpuHasAVX512()
-	// and forwards to sampleCorrelationSAD_SSE() on CPUs without AVX-512
-	// (same behaviour as the #else fallback for USE_AVX512=OFF builds).
-	//
-	void SparseStereoBM::sampleCorrelationSAD_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
-	{
-		if (!cpuHasAVX512())
-		{
-			sampleCorrelationSAD(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
-			return;
-		}
-
-		int mrow;
-		int wsh = SADWindowSize/2;
-		int drange;
-		const int ipl_ws = SUB_PIXEL_DISPARITY_WINDOW_SIZE;
-		int i_start;
-		int i_end;
-		int i_feat;
-
-		disparity.clear();
-		disparity.resize(kpts.size());
-
-		const int dmax = _nDisparities;
-
-		/* Reusable scratch buffers, allocated once for the whole run and sized to the
-		 * largest possible disparity range (dmax). This replaces the per-keypoint
-		 * malloc/free with a single allocation. */
-		const int buf_size = (dmax > 0) ? dmax : 1;
-		std::vector<unsigned int>  sad32(buf_size);
-		std::vector<unsigned short> sad16_scratch(buf_size);
-		std::vector<unsigned short> subpixel_scratch(7*8);
-
-		for (size_t idx = 0; idx < kpts.size(); idx++)
-		{ /* iterate over all keypoints */
-			if (!detail::validKeypoint(img_l, img_r, kpts[idx].pt, wsh))
-			{
-				disparity[idx] = FLT_MAX;
-				continue;
-			}
-			mrow = static_cast<int>(kpts[idx].pt.y);
-			i_feat = static_cast<int>(kpts[idx].pt.x);
-
-			drange = std::min(dmax, i_feat-wsh+1);
-
-			i_start = i_feat-drange+1;
-			i_end = i_feat;
-
-			memset(sad32.data(), 0, drange*sizeof(unsigned int));
-
-			if(drange > 0)
-			{ /* start forward path of stereo matching */
-				SparseStereoBM::computeSADvector_AVX512(img_l, img_r, mrow, i_start, i_end, i_feat, SADWindowSize, sad32.data(), sad16_scratch.data());
-				/* find local minima */
-				int sad_min0, sad_min1, idx0, idx1;
-
-				SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0, &sad_min1, &idx0, &idx1);
-				if (idx0 < 0) { disparity[idx] = FLT_MAX; continue; }
-
-				float dispval = static_cast<float>(drange-idx0-1);
-
-				/* find relative difference between min and second smallest sad value */
-				/* decide if left-right consistency check should be performed */
-
-				bool cons_check_passed = true;
-				if (mycv::detail::needsConsistency(sad_min0,sad_min1,idx1,UNIQUENESS_RATIO))
-				{ /* left-right check should be performed */
-					int i_feat_rev = i_start + idx0;
-					int sad_min0_rev;
-
-					memset(sad32.data(), 0, drange*sizeof(unsigned int));
-					SparseStereoBM::computeSADvector_AVX512(img_r, img_l, mrow, i_start, i_end, i_feat_rev, SADWindowSize, sad32.data(), sad16_scratch.data());
-
-					SparseStereoBM::findLocalMinima<unsigned int>(sad32.data(), drange, &sad_min0_rev, &sad_min1, &idx0, &idx1);
-
-					/* consistency check: sad_min0 of backward path must lie on left image feature point */
-					/* i.e. idx0 must be drange-1 */
-					cons_check_passed = (idx0 == (drange - 1));
-				}
-				if(cons_check_passed)
-				{ /* left-right consistency check passed - subpixel precision could go here */
-					if(subpixel_resolution)
-						SparseStereoBM::computeSubpixelDisparity_AVX512(img_l, img_r, mrow, i_feat, ipl_ws, sad_min0, dispval, subpixel_scratch.data());
-
-					disparity[idx] = static_cast<float>(-dispval);
-				}
-				else
-				{ /* left-right consistency check not passed - disparity is invalid */
-					disparity[idx] = static_cast<float>(FLT_MAX);
-				}
-			}
-			else
-			{
-				disparity[idx] = static_cast<float>(FLT_MAX);
-			}
-		}
-	}
 
 }
 
@@ -959,10 +857,7 @@ namespace mycv
 		else prefilterXSobel(src, dst, ftzero);
 	}
 
-	void SparseStereoBM::sampleCorrelationSAD_AVX512(const cv::Mat& img_l, const cv::Mat& img_r, const std::vector<cv::KeyPoint>& kpts, std::vector<float>& disparity, int SADWindowSize, bool subpixel_resolution)
-	{
-		sampleCorrelationSAD(img_l, img_r, kpts, disparity, SADWindowSize, subpixel_resolution);
-	}
+
 
 }
 

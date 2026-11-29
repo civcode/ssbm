@@ -4,6 +4,11 @@
 #include "SparseStereoBM.h"
 #include "../src/MatchingRules.h"
 #include "../src/MatcherCore.h"
+#include "../src/ReverseCheck.h"
+#include <memory>
+#ifdef HAVE_TBB
+#include <tbb/global_control.h>
+#endif
 #include "MatchingOracle.h"
 #include <algorithm>
 #include <array>
@@ -143,6 +148,7 @@ static void checkSobel(const std::vector<Backend>& backends,const cv::Mat& src,i
 
 static void printVariants()
 {
+    std::printf("matcher_scratch=%d reverse_minimum=%d\n",SSBM_MATCHER_SCRATCH,SSBM_REVERSE_MINIMUM);
     std::printf("filtered_sad_avx2=%d filtered_sad_avx512=%d\n",SSBM_FILTERED_SAD_AVX2,SSBM_FILTERED_SAD_AVX512);
     std::printf("sliding_avx2=%d sliding_avx512=%d wide512=%d\n",SSBM_SAD_SLIDING_AVX2,SSBM_SAD_SLIDING_AVX512,SSBM_SAD_WIDE512);
     std::printf("exact_avx2=%d fixed512=%d\n",SSBM_SAD_EXACT_AVX2,SSBM_SAD_FIXED512);
@@ -164,6 +170,16 @@ static void checkMinima()
     check({8,2,2,8,2,2,8},1,4);
     check({1,1,5,2,2},0,3);
     check({0,1,0},0,2);
+    for(int n=0;n<=8;++n) {
+        int combinations=1; for(int i=0;i<n;++i) combinations*=3;
+        std::vector<unsigned> curve(n);
+        for(int k=0;k<combinations;++k) {
+            int v=k; for(int i=0;i<n;++i){curve[i]=v%3;v/=3;}
+            auto ranked=ssbm_oracle::ranked(curve);
+            const bool expected=!ranked.empty() && ranked[0].second==n-1;
+            require(mycv::detail::reverseLastWins(curve.data(),n)==expected,"reverse reduction equivalence");
+        }
+    }
     using mycv::detail::needsConsistency;
     require(needsConsistency(100,114,2,15),"14 percent ambiguous");
     require(!needsConsistency(100,115,2,15),"15 percent strict threshold");
@@ -280,6 +296,24 @@ static void regression(const std::vector<Backend>& backends)
     checkMinima();
     checkMatcher();
     checkFiltered(backends);
+    // Exercise stack capacity boundary and heap fallback, plus changing
+    // effective ranges within a single matcher invocation.
+    for(int range:{248,256,264,512}) {
+        cv::Mat l(48,640,CV_8UC1),r(48,640,CV_8UC1); fill(l,r,0);
+        std::vector<cv::KeyPoint> pts;
+        for(int x:{7,8,22,250,262,300,519,632,633,8,519})
+            pts.emplace_back(float(x),24.f,1.f);
+        for(bool sub:{false,true}) {
+            SparseStereoBM bm(15,range,sub); std::vector<float> actual;
+            const auto expected=ssbm_oracle::match(l,r,pts,15,range,sub);
+            bm(l,r,pts,actual,0); require(actual==expected,"scratch boundary oracle");
+            bm.sampleCorrelationSAD_AVX2(l,r,pts,actual,15,sub);
+            require(actual==expected,"AVX2 high-level direct/fallback oracle");
+            bm.sampleCorrelationSAD_AVX512(l,r,pts,actual,15,sub);
+            require(actual==expected,"AVX512 high-level direct/fallback oracle");
+            bm(l,r,{},actual,0); require(actual.empty(),"empty matcher");
+        }
+    }
 #ifdef SSBM_AVX512_SAD_VARIANT
     std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
 #endif
@@ -390,6 +424,16 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
 {
     if(argc!=7 && argc!=8) throw std::runtime_error("usage: simd_baseline --bench sad|sad-pre|subpixel|sobel|matcher|matcher-sub|matcher-pre|matcher-sub-pre scalar|sse2|avx2|avx512 window range passes [placement_range]");
     std::string mode=argv[2], name=argv[3];
+#ifdef HAVE_TBB
+    std::unique_ptr<tbb::global_control> concurrency;
+    if(const char* env=std::getenv("SSBM_BENCH_THREADS")) {
+        int cap=std::stoi(env);
+        require(cap>=1 && cap<=256,"invalid TBB thread cap");
+        concurrency=std::make_unique<tbb::global_control>(tbb::global_control::max_allowed_parallelism,static_cast<std::size_t>(cap));
+    }
+    std::printf("tbb_concurrency_cap=%zu (limit, not observed active workers)\n",
+        tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism));
+#endif
     int ws=std::stoi(argv[4]), range=std::stoi(argv[5]), passes=std::stoi(argv[6]);
     require(range>=1 && range<=256 && passes>0 && passes<=10000,"invalid range/passes");
     auto it=std::find_if(backends.begin(),backends.end(),[&](const Backend& k){return name==k.name;});

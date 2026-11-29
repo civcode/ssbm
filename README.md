@@ -166,6 +166,14 @@ For comparisons across ranges, append a common placement range to `simd_baseline
 
 `simd_baseline --bench sad-pre avx512 31 128 100 128` times SAD on precomputed actual Sobel output; `matcher-pre` and `matcher-sub-pre` time the complete pipeline including prefilter. Compare equal-range, equal-window control/candidate runs. The benchmark reports the selected bounded entry (not per-call fallback counts); the standalone Linux guard harness is `tests/sad_bounded_guard.cpp`.
 
+### Matcher pipeline tuning
+
+`SSBM_MATCHER_SCRATCH` (OFF pending measurement) uses task-local stack SAD storage through 256 disparities and a heap fallback above 256, removes the unused legacy SAD scratch allocation and redundant matcher clears (scalar SAD still initializes itself), and places the 56-word subpixel scratch on the stack. `SSBM_REVERSE_MINIMUM` (OFF pending measurement) replaces reverse two-minimum tracking with an equivalent strict minimum reduction: the last candidate wins exactly when its cost is strictly smaller than all earlier candidates. Flat and singleton curves remain invalid; tied earlier minima still reject the match.
+
+The high-level AVX2/AVX512 direct matcher wrappers now execute capability checks in the baseline translation unit before dispatching to ISA-specific kernels, sharing the same range loop. Low-level direct ISA kernels retain their capability preconditions. No public signatures or class layouts change.
+
+For TBB benchmark builds, set `SSBM_BENCH_THREADS=1` (or 2, 4, 8) to cap TBB parallelism using global_control. The printed value is the concurrency limit, not an observed worker count. Existing default workload and timing remain unchanged when the variable is absent.
+
 ### Subpixel and Sobel candidates
 
 The subpixel register path accumulates seven costs independently, reduces only at the end, and writes the legacy modulo-65536 scratch format. Exact-width loads are used for 8/16/24/32-column windows. The AVX512 PAIR variant combines two rows in one ZMM register for widths 24/32. All current variants select using full-precision costs; legacy wide paths are replaced by the register implementation. Both Sobel packing variants use the corrected fourth-row gradient and preserve scalar tail coverage.
