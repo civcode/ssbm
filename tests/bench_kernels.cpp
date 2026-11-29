@@ -117,10 +117,12 @@ static void bench_subpixel(const cv::Mat& l, const cv::Mat& r)
 		const bool ok = da == db && std::memcmp(sa.data(), sb.data(), 7 * 8 * sizeof(unsigned short)) == 0;
 
 		Stats sa_t = time_fn(2000, [&] {
-			SparseStereoBM::computeSubpixelDisparity_SSE(l, r, mrow, i_feat, ipl_ws, sad_min0, da, sa.data());
+			float dv = 0;
+			SparseStereoBM::computeSubpixelDisparity_SSE(l, r, mrow, i_feat, ipl_ws, sad_min0, dv, sa.data());
 		});
 		Stats sb_t = time_fn(2000, [&] {
-			SparseStereoBM::computeSubpixelDisparity_AVX2(l, r, mrow, i_feat, ipl_ws, sad_min0, db, sb.data());
+			float dv = 0;
+			SparseStereoBM::computeSubpixelDisparity_AVX2(l, r, mrow, i_feat, ipl_ws, sad_min0, dv, sb.data());
 		});
 
 		char label[64];
@@ -153,6 +155,11 @@ static void bench_prefilter(const cv::Mat& src)
 
 int main()
 {
+	if (!mycv::cpuHasSSE2() || !mycv::cpuHasAVX2())
+	{
+		fprintf(stderr, "SKIP: actual SSE2 and AVX2 backends required; use simd_baseline for one available backend.\n");
+		return 77;
+	}
 	const int W = 640, H = 480;
 	cv::Mat left(H, W, CV_8UC1), right(H, W, CV_8UC1);
 

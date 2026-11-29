@@ -6,6 +6,7 @@
 // entry points that dispatch between SSE / AVX2 / AVX-512 back-ends.
 //
 #include "SparseStereoBM.h"
+#include "KernelBounds.h"
 #include <opencv2/opencv.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -21,7 +22,6 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
-#include <cpuid.h>
 #include <emmintrin.h>
 
 /* OpenCV 4 compatibility: CV_CAST_8U was removed in OpenCV 4.
@@ -61,22 +61,6 @@ namespace mycv
 		}
 	}
 
-	bool cpuHasSSE2()
-	{
-		static const bool has_sse2 = []() -> bool
-		{
-#if defined(__x86_64__) || defined(_M_X64)
-			return true;
-#else
-			unsigned int eax, ebx, ecx, edx;
-			__cpuid(1, eax, ebx, ecx, edx);
-			return (edx & (1u << 26)) != 0;
-#endif
-		}();
-
-		return has_sse2;
-	}
-
 #ifdef HAVE_TBB
 	SparseStereoBM::SampleCorrelationMutexType SparseStereoBM::SampleCorrelationMutex;
 
@@ -100,6 +84,11 @@ namespace mycv
 
 		for (int idx = range.begin(); idx != range.end(); ++idx)
 		{
+			if (!detail::validKeypoint(img_l, img_r, kpts[idx].pt, wsh))
+			{
+				disparity[idx] = FLT_MAX;
+				continue;
+			}
 			const int mrow = static_cast<int>(kpts[idx].pt.y);
 			const int i_feat = static_cast<int>(kpts[idx].pt.x);
 
@@ -169,6 +158,7 @@ namespace mycv
 
 	void SparseStereoBM::computeSADvector_SSE(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
+		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, true);
 		(void)sad16;
 
 		const int wsh = sad_ws / 2;
@@ -278,15 +268,12 @@ namespace mycv
 	void SparseStereoBM::computeSubpixelDisparity_SSE(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
 	{
 		(void)sad_min;
-		int max_ipl_ws;
-
-		int ipl_ws_vec[4] = {i_feat>>3, mrow>>3, (img_l.cols-i_feat-1)>>3, (img_l.rows-mrow-1)>>3};
-		max_ipl_ws = std::min(ipl_ws_vec[0], ipl_ws_vec[1]);
-		max_ipl_ws = std::min(max_ipl_ws, ipl_ws_vec[2]);
-		max_ipl_ws = std::min(max_ipl_ws, ipl_ws_vec[3]);
-		max_ipl_ws <<= 3;
-
-		ipl_ws = std::min(ipl_ws, max_ipl_ws);
+		ipl_ws = detail::subpixelWidth(img_l, img_r, mrow, i_feat, ipl_ws, dispval);
+		if (ipl_ws > 0 && !detail::subpixelVectorFits(img_l, img_r, i_feat, ipl_ws, dispval))
+		{
+			computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+			return;
+		}
 		int wsh = ipl_ws / 2;
 		int i_start = i_feat - wsh + 1;
 

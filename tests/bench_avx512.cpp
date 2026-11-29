@@ -198,6 +198,7 @@ static void bench_sad(int iters, int sadws, int W, int H,
 		// bit-exactness: SSE vs AVX2 vs AVX512 over all keypoints
 		std::vector<unsigned int>   ref(dmax > 0 ? dmax : 1);
 		std::vector<unsigned short> ref16(dmax > 0 ? dmax : 1);
+		std::vector<unsigned int> avx2_result(dmax > 0 ? dmax : 1);
 		bool ok = true;
 		for (const KP& k : kp)
 		{
@@ -205,7 +206,7 @@ static void bench_sad(int iters, int sadws, int W, int H,
 				continue;
 			memset(ref.data(), 0, k.drange * sizeof(unsigned int));
 			SparseStereoBM::computeSADvector_SSE(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, ref.data(), ref16.data());
-			unsigned int* a2 = s32.data(); unsigned short* b2 = s16.data();
+			unsigned int* a2 = avx2_result.data(); unsigned short* b2 = s16.data();
 			memset(a2, 0, k.drange * sizeof(unsigned int));
 			SparseStereoBM::computeSADvector_AVX2(l, r, k.mrow, k.i_start, k.i_end, k.i_feat, sadws, a2, b2);
 			unsigned int* a5 = s32.data(); unsigned short* b5 = s16.data();
@@ -485,9 +486,11 @@ int main(int argc, char** argv)
 	       , iters);
 	printf("\n");
 
-	if (!cpuHasAVX512())
-		printf("note: no AVX-512 on this CPU -> the AVX512 column forwards to the AVX2 (or SSE)\n"
-		       "      implementations; bit-exactness checks stay valid, timings are not AVX-512 timings.\n\n");
+	if (!cpuHasSSE2() || !cpuHasAVX2() || !cpuHasAVX512())
+	{
+		fprintf(stderr, "SKIP: benchmark requires actual SSE2, AVX2 and AVX-512 backends; use simd_baseline for one available backend.\n");
+		return 77;
+	}
 
 	std::vector<KP> kp(npts);
 	double worst_sad_ms = 0, best_sp512 = 0, worst_sp512 = 1e9;

@@ -12,11 +12,11 @@
 // keeps the SSE behaviour of reading the 4th Sobel row (srow3) as srow2.
 //
 #include "SparseStereoBM.h"
+#include "KernelBounds.h"
 
 #ifdef __AVX2__
 
 #include <immintrin.h>
-#include <cpuid.h>
 #include <cstring>
 
 
@@ -40,61 +40,6 @@
 
 namespace mycv
 {
-
-	static bool parseBoolOverride(const char* env_name, bool default_value)
-	{
-		if (const char* value = std::getenv(env_name))
-		{
-			const std::string v = value;
-			if (v == "0" || v == "false" || v == "False" || v == "FALSE" ||
-			    v == "off" || v == "OFF" || v == "no" || v == "NO")
-				return false;
-			if (v == "1" || v == "true" || v == "True" || v == "TRUE" ||
-			    v == "on" || v == "ON" || v == "yes" || v == "YES")
-				return true;
-		}
-		return default_value;
-	}
-
-	//
-	// Returns true if the current CPU supports AVX2 and the OS provides
-	// 256-bit YMM register state (XSAVE). The result is computed once and
-	// cached. A process-level override can be forced with
-	//   SSBM_FORCE_AVX2=0/1
-	// to compare the real back-end implementations in one binary.
-	//
-	bool cpuHasAVX2()
-	{
-		const char* force = std::getenv("SSBM_FORCE_AVX2");
-		if (force)
-			return parseBoolOverride("SSBM_FORCE_AVX2", false);
-		static const bool has_avx2 = []() -> bool
-		{
-			unsigned int eax, ebx, ecx, edx;
-
-			// CPUID leaf 0: AVX2 is reported by leaf 7
-			__cpuid(0, eax, ebx, ecx, edx);
-			if (eax < 7)
-				return false;
-
-			// CPUID leaf 1: OSXSAVE (ECX bit 27) must be set
-			__cpuid(1, eax, ebx, ecx, edx);
-			if (!(ecx & (1u << 27)))
-				return false;
-
-			// XGETBV: XCR0 must enable both SSE (bit 0) and AVX (bit 1) state
-			unsigned int xcr0_lo, xcr0_hi;
-			__asm__ __volatile__ ("xgetbv" : "=a"(xcr0_lo), "=d"(xcr0_hi) : "c"(0u));
-			if ((xcr0_lo & 0x6u) != 0x6u)
-				return false;
-
-			// CPUID leaf 7: EBX bit 5 = AVX2
-			__cpuid(7, eax, ebx, ecx, edx);
-			return (ebx & (1u << 5)) != 0;
-		}();
-
-		return has_avx2;
-	}
 
 	static inline __m128i sad_hi128(const __m256i v)
 	{
@@ -373,11 +318,19 @@ namespace mycv
 
 	void SparseStereoBM::computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{
+		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, true);
 		(void)sad16;
 
 		const int wsh = sad_ws / 2;
 		const int drange = (i_end >= i_start) ? (i_end - i_start + 1) : (i_start - i_end + 1);
 		const int h_shift = (i_feat >= i_start) ? (i_feat - i_start) : (i_start - i_feat);
+		// The sliding-SAD instructions read up to five unused bytes beyond
+		// the last logical candidate. Use the exact-width SSE2 path at a row edge.
+		if (sad_ws == 3 || (sad_ws >= 4 && std::int64_t(i_start) + drange - 1 + wsh + 5 >= img_ref.cols))
+		{
+			computeSADvector_SSE(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, sad32, sad16);
+			return;
+		}
 
 		const int m0 = mrow - wsh;
 		const int m1 = mrow + wsh;
@@ -459,15 +412,12 @@ namespace mycv
 	void SparseStereoBM::computeSubpixelDisparity_AVX2(const cv::Mat& img_l, const cv::Mat& img_r, const int mrow, const int i_feat, int ipl_ws, const unsigned int sad_min, float& dispval, unsigned short* sad16)
 	{
 		(void)sad_min;
-		int max_ipl_ws;
-
-		int ipl_ws_vec[4] = {i_feat>>3,mrow>>3,(img_l.cols-i_feat-1)>>3,(img_l.rows-mrow-1)>>3};
-		max_ipl_ws = std::min(ipl_ws_vec[0],ipl_ws_vec[1]);
-		max_ipl_ws = std::min(max_ipl_ws,ipl_ws_vec[2]);
-		max_ipl_ws = std::min(max_ipl_ws,ipl_ws_vec[3]);
-		max_ipl_ws = max_ipl_ws<<3;
-
-		ipl_ws = std::min(ipl_ws,max_ipl_ws);
+		ipl_ws = detail::subpixelWidth(img_l, img_r, mrow, i_feat, ipl_ws, dispval);
+		if (ipl_ws > 0 && !detail::subpixelVectorFits(img_l, img_r, i_feat, ipl_ws, dispval))
+		{
+			computeSubpixelDisparity(img_l, img_r, mrow, i_feat, ipl_ws, sad_min, dispval, sad16);
+			return;
+		}
 		int wsh = ipl_ws/2;
 		int i_start = i_feat-wsh+1;
 
@@ -787,6 +737,11 @@ namespace mycv
 
 		for (size_t idx = 0; idx < kpts.size(); idx++)
 		{
+			if (!detail::validKeypoint(img_l, img_r, kpts[idx].pt, wsh))
+			{
+				disparity[idx] = FLT_MAX;
+				continue;
+			}
 			const int mrow = static_cast<int>(kpts[idx].pt.y);
 			const int i_feat = static_cast<int>(kpts[idx].pt.x);
 
@@ -852,11 +807,6 @@ namespace mycv
 // AVX2 as unavailable, so behaviour is unchanged.
 namespace mycv
 {
-
-	bool cpuHasAVX2()
-	{
-		return false;
-	}
 
 	void SparseStereoBM::computeSADvector_AVX2(const cv::Mat& img_feat, const cv::Mat& img_ref, const int mrow, const int i_start, const int i_end, const int i_feat, const int sad_ws, unsigned int* sad32, unsigned short* sad16)
 	{

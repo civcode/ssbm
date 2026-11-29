@@ -73,6 +73,6 @@ Chat AI implements coherent batches, checks what it can, commits and pushes. Loc
 
 ## Decisions before execution
 
-- Confirm proposed integration stage. Default hardware test budget: 30 minutes per agent turn, approved by Human User (limit, not effort estimate).
+- Integration stage and default 30-minute hardware test budget per agent turn approved by Human User (limit, not effort estimate).
 - Confirm actual workstation CPU in first local turn and use the existing checkout; record paths without committing sensitive details.
 - Preserve legacy behavior in optimization-only milestones; authorize semantic changes individually in D. Safety/bounds fixes independent.

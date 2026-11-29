@@ -104,6 +104,11 @@ static Stats time_fn(int iters, F f)
 
 int main(int argc, char** argv)
 {
+	if (!mycv::cpuHasSSE2() || !mycv::cpuHasAVX2())
+	{
+		fprintf(stderr, "SKIP: actual SSE2 and AVX2 backends required; use simd_baseline for one available backend.\n");
+		return 77;
+	}
 	const int iters = (argc > 1) ? std::atoi(argv[1]) : 20;
 	const int sadws = (argc > 2) ? std::atoi(argv[2]) : 15;
 	const int npts = (argc > 3) ? std::atoi(argv[3]) : 1000;

@@ -40,6 +40,7 @@ endif()
 # --- library --------------------------------------------------------------------
 set(LIB_SOURCES
     src/SparseStereoBM.cpp
+    src/CpuFeatures.cpp
     src/SparseStereoBM_SSE.cpp
     src/SparseStereoBM_AVX2.cpp
     src/SparseStereoBM_AVX512.cpp

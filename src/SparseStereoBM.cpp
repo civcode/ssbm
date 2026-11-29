@@ -1,4 +1,5 @@
 #include "SparseStereoBM.h"
+#include "KernelBounds.h"
 #include <opencv2/opencv.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -90,6 +91,7 @@ namespace mycv
 		const int i_feat, const int sad_ws,
 		unsigned int* sad32, unsigned short* sad16)
 	{
+		detail::checkSad(img_feat, img_ref, mrow, i_start, i_end, i_feat, sad_ws, false);
 		(void)sad16;
 		const int wsh = sad_ws / 2;
 		const int drange = std::abs(i_end - i_start) + 1;
@@ -122,15 +124,7 @@ namespace mycv
 		(void)sad_min;
 		const auto avg8 = [](int a, int b) { return (a + b + 1) >> 1; };
 
-		int ipl_ws_vec[4] = { i_feat >> 3, mrow >> 3,
-			(img_l.cols - i_feat - 1) >> 3,
-			(img_l.rows - mrow - 1) >> 3 };
-		int max_ipl_ws = std::min(ipl_ws_vec[0], ipl_ws_vec[1]);
-		max_ipl_ws = std::min(max_ipl_ws, ipl_ws_vec[2]);
-		max_ipl_ws = std::min(max_ipl_ws, ipl_ws_vec[3]);
-		max_ipl_ws <<= 3;
-
-		ipl_ws = std::min(ipl_ws, max_ipl_ws);
+		ipl_ws = detail::subpixelWidth(img_l, img_r, mrow, i_feat, ipl_ws, dispval);
 		if (ipl_ws <= 0)
 			return;
 
@@ -276,6 +270,11 @@ namespace mycv
 
 		for (size_t idx = 0; idx < kpts.size(); idx++)
 		{
+			if (!detail::validKeypoint(img_l, img_r, kpts[idx].pt, wsh))
+			{
+				disparity[idx] = FLT_MAX;
+				continue;
+			}
 			const int mrow = static_cast<int>(kpts[idx].pt.y);
 			const int i_feat = static_cast<int>(kpts[idx].pt.x);
 
@@ -335,7 +334,7 @@ namespace mycv
 
 	void SparseStereoBM::init(int SADWindowSize, int nDisparities, bool subPixelDisparity)
 	{
-		CV_Assert(SADWindowSize % 2 == 1 && SADWindowSize > 0);
+		CV_Assert(SADWindowSize % 2 == 1 && SADWindowSize > 0 && SADWindowSize <= 257);
 		CV_Assert(nDisparities % 8 == 0 && nDisparities > 0);
 
 		_SADWindowSize = SADWindowSize;
