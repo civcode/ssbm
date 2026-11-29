@@ -19,6 +19,10 @@
 
 #include <immintrin.h>
 #include "SadPartial.h"
+#include "SadSlidingPartial.h"
+#ifndef SSBM_SAD_SLIDING_AVX512
+#define SSBM_SAD_SLIDING_AVX512 1
+#endif
 #include "SubpixelSIMD.h"
 #include "SobelSIMD.h"
 #ifndef SSBM_SOBEL_AVX512_NARROW
@@ -28,6 +32,10 @@
 #define SSBM_SUBPIXEL_AVX512_ID 2
 #endif
 #include "SadAVX512.h"
+#include "SadWide512.h"
+#ifndef SSBM_SAD_WIDE512
+#define SSBM_SAD_WIDE512 0
+#endif
 
 #ifndef SSBM_AVX512_SAD_VARIANT
 #define SSBM_AVX512_SAD_VARIANT 2
@@ -132,6 +140,11 @@ namespace mycv
 			if (prefix) computeSADvector_AVX512(img_feat,img_ref,mrow,i_start,i_start+prefix-1,i_feat,sad_ws,sad32,sad16);
 			const auto* fp = img_feat.ptr<uchar>(mrow-wsh) + i_start-wsh+h_shift;
 			const auto* rp = img_ref.ptr<uchar>(mrow-wsh) + i_start-wsh+prefix;
+#if SSBM_SAD_SLIDING_AVX512
+			const int spare = img_ref.cols - (i_start + drange + wsh);
+			detail::sadSlidingPartial512(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,spare,sad32+prefix);
+			return;
+#endif
 			detail::sadPartial(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,sad32+prefix);
 			return;
 		}
@@ -162,6 +175,10 @@ namespace mycv
 #endif
 		int d = 0;
 #if SSBM_AVX512_SAD_VARIANT == 2
+#if SSBM_SAD_WIDE512
+		for (; d + 128 <= drange; d += 128)
+			detail::sadTile128x2(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
+#endif
 		for (; d + 64 <= drange; d += 64)
 			detail::sadTile512<512>(feat0, fs, ref0 + d, rs, sad_ws, sad32 + d);
 #else

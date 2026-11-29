@@ -150,6 +150,12 @@ The arguments are operation, backend, window, disparity range and passes. SAD us
 
 Configure with `-DSSBM_AVX512_SAD_VARIANT=LEGACY|TAILS|FULL` in separate build directories (default `FULL`, selected from the workstation comparison in `.ai/reports/report-0002.md`). `LEGACY` retains the existing 64-wide and byte-wise disparity tail kernels; `TAILS` changes only 16/32/48 disparity remainder processing; `FULL` additionally uses register-resident 16-bit horizontal remainder accumulation and simplified widening for 64 disparities. All share the existing logical-row boundary guard. The benchmark prints the compiled variant ID. Compare identical commands and fresh alternating processes, including full-tile, tail-heavy and multi-chunk windows.
 
+### Exact-disparity partials and wide tile tuning
+
+`SSBM_SAD_SLIDING_AVX2` and `SSBM_SAD_SLIDING_AVX512` are independent ON/OFF controls (ON proposed pending measurement). AVX2 uses MPSADBW for the common eight-candidate tail with exact 11-byte reads at edges; other partials retain the SSE2 remainder. AVX512 uses VDBPSADBW with masked exact-width loads/stores for 1..15 remaining candidates. Both keep the existing 16-bit chunk bounds. `SSBM_SAD_WIDE512` (OFF pending measurement) optionally processes 128 candidates together under FULL, sharing feature broadcasts across two 64-candidate groups. All controls preserve corrected milestone D outputs.
+
+For comparisons across ranges, append a common placement range to `simd_baseline --bench ...` (e.g. `--bench sad avx512 15 120 100 128` and `--bench sad avx512 15 128 100 128`). This holds keypoint coordinates fixed across the range comparison; compare each candidate to the same-range control to isolate its effect. Without the optional argument, historical workload placement is unchanged.
+
 ### Subpixel and Sobel candidates
 
 The subpixel register path accumulates seven costs independently, reduces only at the end, and writes the legacy modulo-65536 scratch format. Exact-width loads are used for 8/16/24/32-column windows. The AVX512 PAIR variant combines two rows in one ZMM register for widths 24/32. All current variants select using full-precision costs; legacy wide paths are replaced by the register implementation. Both Sobel packing variants use the corrected fourth-row gradient and preserve scalar tail coverage.

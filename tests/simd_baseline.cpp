@@ -142,6 +142,7 @@ static void checkSobel(const std::vector<Backend>& backends,const cv::Mat& src,i
 
 static void printVariants()
 {
+    std::printf("sliding_avx2=%d sliding_avx512=%d wide512=%d\n",SSBM_SAD_SLIDING_AVX2,SSBM_SAD_SLIDING_AVX512,SSBM_SAD_WIDE512);
     std::printf("subpixel_sse2_register=%d subpixel_avx2_register=%d subpixel_avx512_id=%d sobel_avx2_pack=%d sobel_avx512_narrow=%d\n",
         SSBM_SUBPIXEL_SSE2_REGISTER,SSBM_SUBPIXEL_AVX2_REGISTER,SSBM_SUBPIXEL_AVX512_ID,SSBM_SOBEL_AVX2_PACK,SSBM_SOBEL_AVX512_NARROW);
 }
@@ -227,7 +228,7 @@ static void regression(const std::vector<Backend>& backends)
             cv::Mat a=pa(cv::Rect(strided?3:0,0,W,H)), b=pb(cv::Rect(strided?5:0,0,W,H));
             for(int pattern:{0,1,2}) {
                 fill(a,b,pattern);
-                for(int range:{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,48,64,80,96,112,120,128,144}) {
+                for(int range:{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,48,64,80,96,112,120,128,136,144}) {
                     if(ws>=255 && range!=16) continue;
                     // Main path at left boundary, with exact 16..128 candidates.
                     checkSad(backends,a,b,h,h,h+range-1,ws,range);
@@ -325,7 +326,7 @@ static void regression(const std::vector<Backend>& backends)
 
 static int bench(const std::vector<Backend>& backends,int argc,char** argv)
 {
-    if(argc!=7) throw std::runtime_error("usage: simd_baseline --bench sad|subpixel|sobel|matcher|matcher-sub|matcher-pre|matcher-sub-pre scalar|sse2|avx2|avx512 window range passes");
+    if(argc!=7 && argc!=8) throw std::runtime_error("usage: simd_baseline --bench sad|subpixel|sobel|matcher|matcher-sub|matcher-pre|matcher-sub-pre scalar|sse2|avx2|avx512 window range passes [placement_range]");
     std::string mode=argv[2], name=argv[3];
     int ws=std::stoi(argv[4]), range=std::stoi(argv[5]), passes=std::stoi(argv[6]);
     require(range>=1 && range<=256 && passes>0 && passes<=10000,"invalid range/passes");
@@ -345,7 +346,9 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     for(int y=0;y<H;++y)
         for(int x=0;x<W-8;++x)
             if((x/40+y/40)%3==0) b.ptr<uchar>(y)[x]=a.ptr<uchar>(y)[x+8];
-    const int margin=std::max(40,ws/2+1), xmin=range+margin;
+    const int placement=argc==8?std::stoi(argv[7]):range;
+    require(placement>=range && placement<=256,"invalid placement range");
+    const int margin=std::max(40,ws/2+1), xmin=placement+margin;
     require(xmin<W-margin && 2*margin<H,"workload too large");
     std::vector<cv::KeyPoint> pts; pts.reserve(N);
     Rng rng;
@@ -381,6 +384,7 @@ static int bench(const std::vector<Backend>& backends,int argc,char** argv)
     std::printf("avx512_sad_variant=%d (0=LEGACY,1=TAILS,2=FULL)\n",SSBM_AVX512_SAD_VARIANT);
 #endif
     printVariants();
+    std::printf("placement_range=%d\n",placement);
     if(mode=="sobel") checkSobel({k},a,31);
     std::uint64_t checksum=0;
     auto run=[&] {

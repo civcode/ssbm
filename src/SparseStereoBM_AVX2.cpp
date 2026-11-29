@@ -19,6 +19,10 @@
 
 #include <immintrin.h>
 #include "SadPartial.h"
+#include "SadSlidingPartial.h"
+#ifndef SSBM_SAD_SLIDING_AVX2
+#define SSBM_SAD_SLIDING_AVX2 1
+#endif
 #include "SubpixelSIMD.h"
 #include "SobelSIMD.h"
 #ifndef SSBM_SOBEL_AVX2_PACK
@@ -343,6 +347,13 @@ namespace mycv
 			if (prefix) computeSADvector_AVX2(img_feat,img_ref,mrow,i_start,i_start+prefix-1,i_feat,sad_ws,sad32,sad16);
 			const auto* fp = img_feat.ptr<uchar>(mrow-wsh) + i_start-wsh+h_shift;
 			const auto* rp = img_ref.ptr<uchar>(mrow-wsh) + i_start-wsh+prefix;
+#if SSBM_SAD_SLIDING_AVX2
+			if (partial==8) {
+				const int spare = img_ref.cols - (i_start + drange + wsh);
+				detail::sadSliding8Avx2(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,spare,sad32+prefix);
+				return;
+			}
+#endif
 			detail::sadPartial(fp,img_feat.step[0],rp,img_ref.step[0],sad_ws,partial,sad32+prefix);
 			return;
 		}
